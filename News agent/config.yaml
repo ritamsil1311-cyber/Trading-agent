@@ -1,0 +1,97 @@
+# All tunable settings live here. Nothing below should be hard-coded in modules.
+
+db_path: data/trader.db
+pdf_cache_dir: data/pdfs
+log_level: INFO
+
+http:
+  timeout_s: 30
+  max_retries: 4
+  backoff_base_s: 2.0          # exponential: base * 2**attempt
+  min_interval_s: 1.0          # rate limit: min seconds between requests per host
+  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+
+bse:
+  api_base: https://api.bseindia.com/BseIndiaAPI/api
+  announcements_path: /AnnSubCategoryGetData/w
+  attach_live: https://www.bseindia.com/xml-data/corpfiling/AttachLive/
+  attach_his: https://www.bseindia.com/xml-data/corpfiling/AttachHis/
+  referer: https://www.bseindia.com/
+  chunk_days: 365              # observed: 1-year window returns same rows as 30-day chunks
+  download_pdfs: true
+  pdf_download: none          # none (headlines only) | candidates (order-like) | all
+  max_pdf_pages: 15
+
+nse:
+  base: https://www.nseindia.com
+  announcements_path: /api/corporate-announcements
+
+rss:
+  feeds:
+    economic_times: https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms
+    moneycontrol: https://www.moneycontrol.com/rss/buzzingstocks.xml
+    business_standard: https://www.business-standard.com/rss/markets-106.rss
+    livemint: https://www.livemint.com/rss/markets
+  google_news: "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
+
+prices:
+  suffix: ".NS"
+  benchmark: "^NSEI"
+
+llm:
+  provider: anthropic          # anthropic | gemini (keys: CLAUDE_API_KEY / GEMINI_API_KEY). OpenAI dropped 2026-11-27
+  openai_model: gpt-5.5
+  gemini_models: [gemini-3.8-flash, gemini-3.5-flash, gemini-3.5-flash-lite]  # tried in order; observed 2026-11-26: Flash 503s on this key, Lite works
+  gemini_timeout_s: 90
+  gemini_retries: 1
+  compare_providers: [anthropic, gemini]
+  model: claude-opus-5-5
+  market_model: claude-fable-5-2   # `market` command only (most capable model; $8/$40 per MTok)
+  market_effort: high
+  market_max_tokens: 16000
+  effort: medium
+  max_tokens: 4000
+  max_source_chars: 60000      # announcement text longer than this is chunked to the first N chars, and flagged
+  server_side_fallback: true   # on a safety-classifier refusal, re-run on a fallback model
+  extraction_prompt_version: v1
+  analysis_prompt_version: v2   # v2: adds fundamentals, valuation, governance
+
+extract:
+  event_types_filter: [order_win]   # milestone: only order wins; set [] for all
+  blind_mode: false
+
+analysis:
+  lookback_days: 21
+  max_items: 80                # newest N items sent to the LLM
+  priced_in_move_pct: 8.0      # |5d return| above this => prompt flags "possibly priced in"
+
+backtest:
+  hold_days: [1, 5, 10, 20]   # sessions held
+  min_events: 30               # min non-overlapping events per (signal, horizon, split)
+  bh_q: 0.10                   # Benjamini-Hochberg FDR for discovery on the tune split
+  follow_sigma: 1.5            # "|up"/"|down" signals: entry-session abnormal move >= k x 60d sigma
+  exclude_classes: [routine]   # housekeeping filings never count as news
+  trending:                    # filing-intensity proxy for "trending" (Google News has no history)
+    window: 3                  # sessions
+    ratio: 3.0                 # material filings in window >= ratio x 60-session baseline rate
+    min_filings: 3
+  min_avg_daily_value_inr: 200000000   # 20 cr average daily traded value (20-day)
+  random_seeds: 200
+  slippage_pct: 0.10           # per side
+  tune_until: 2024-12-31       # entries after this are the untouched holdout; never tune on them
+  costs:                        # delivery equity, per side unless noted
+    brokerage_pct: 0.0
+    brokerage_max_inr: 20.0
+    stt_pct: 0.1               # buy and sell (delivery)
+    exchange_txn_pct: 0.00297  # NSE
+    sebi_per_crore_inr: 10.0
+    gst_pct: 18.0              # on brokerage + exchange + SEBI
+    stamp_duty_buy_pct: 0.015  # buy side only
+  notional_inr: 100000
+
+fundamentals:
+  shareholding_quarters: 9      # current quarter + 2 years back
+  price_history_years: 5        # for P/E-vs-own-history
+  discount_rate: 0.12           # reverse DCF
+  terminal_growth: 0.05
+  red_flag_days: 365

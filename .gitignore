@@ -1,0 +1,13 @@
+# secrets
+.env
+**/.env
+# environments & caches
+**/.venv/
+**/__pycache__/
+*.pyc
+**/.pytest_cache/
+.DS_Store
+# sqlite sidecars & logs
+*.db-shm
+*.db-wal
+*.log

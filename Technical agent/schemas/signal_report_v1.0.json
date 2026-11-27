@@ -1,0 +1,767 @@
+{
+  "$defs": {
+    "Confidence": {
+      "additionalProperties": false,
+      "properties": {
+        "score": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Score"
+        },
+        "basis": {
+          "title": "Basis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "score",
+        "basis"
+      ],
+      "title": "Confidence",
+      "type": "object"
+    },
+    "DataInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "last_bar": {
+          "title": "Last Bar",
+          "type": "string"
+        },
+        "timeframe": {
+          "title": "Timeframe",
+          "type": "string"
+        },
+        "age_minutes": {
+          "title": "Age Minutes",
+          "type": "number"
+        },
+        "fresh": {
+          "title": "Fresh",
+          "type": "boolean"
+        },
+        "price_source": {
+          "title": "Price Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "last_bar",
+        "timeframe",
+        "age_minutes",
+        "fresh",
+        "price_source"
+      ],
+      "title": "DataInfo",
+      "type": "object"
+    },
+    "DataQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "DEGRADED",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "stale_data": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stale Data",
+          "type": "array"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Data",
+          "type": "array"
+        },
+        "coverage": {
+          "additionalProperties": true,
+          "title": "Coverage",
+          "type": "object"
+        }
+      },
+      "required": [
+        "status",
+        "sources",
+        "stale_data",
+        "missing_data",
+        "coverage"
+      ],
+      "title": "DataQuality",
+      "type": "object"
+    },
+    "Entry": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "RANGE",
+            "LIMIT",
+            "STOP_TRIGGER"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "minimum": {
+          "title": "Minimum",
+          "type": "number"
+        },
+        "maximum": {
+          "title": "Maximum",
+          "type": "number"
+        },
+        "trigger": {
+          "title": "Trigger",
+          "type": "string"
+        },
+        "level_status": {
+          "enum": [
+            "PLANNED",
+            "EXECUTABLE"
+          ],
+          "title": "Level Status",
+          "type": "string"
+        },
+        "trigger_confirmed": {
+          "title": "Trigger Confirmed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "minimum",
+        "maximum",
+        "trigger",
+        "level_status",
+        "trigger_confirmed"
+      ],
+      "title": "Entry",
+      "type": "object"
+    },
+    "Rejected": {
+      "additionalProperties": false,
+      "properties": {
+        "instrument": {
+          "title": "Instrument",
+          "type": "string"
+        },
+        "strategy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Strategy"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Direction"
+        },
+        "trading_style": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trading Style"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instrument",
+        "strategy",
+        "direction",
+        "trading_style",
+        "reason"
+      ],
+      "title": "Rejected",
+      "type": "object"
+    },
+    "RewardRisk": {
+      "additionalProperties": false,
+      "properties": {
+        "target_1": {
+          "title": "Target 1",
+          "type": "number"
+        },
+        "target_2": {
+          "title": "Target 2",
+          "type": "number"
+        },
+        "target_3": {
+          "title": "Target 3",
+          "type": "number"
+        }
+      },
+      "required": [
+        "target_1",
+        "target_2",
+        "target_3"
+      ],
+      "title": "RewardRisk",
+      "type": "object"
+    },
+    "Risk": {
+      "additionalProperties": false,
+      "properties": {
+        "risk_per_unit": {
+          "title": "Risk Per Unit",
+          "type": "number"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Quantity"
+        },
+        "lot_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lot Size"
+        },
+        "lots": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lots"
+        },
+        "maximum_loss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Maximum Loss"
+        },
+        "estimated_costs": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Estimated Costs"
+        },
+        "cost_per_unit": {
+          "title": "Cost Per Unit",
+          "type": "number"
+        },
+        "capital_required": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Capital Required"
+        },
+        "risk_budget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Risk Budget"
+        },
+        "reward_risk": {
+          "$ref": "#/$defs/RewardRisk"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "risk_per_unit",
+        "quantity",
+        "lot_size",
+        "lots",
+        "maximum_loss",
+        "estimated_costs",
+        "cost_per_unit",
+        "capital_required",
+        "risk_budget",
+        "reward_risk",
+        "notes"
+      ],
+      "title": "Risk",
+      "type": "object"
+    },
+    "Signal": {
+      "additionalProperties": false,
+      "properties": {
+        "signal_id": {
+          "title": "Signal Id",
+          "type": "string"
+        },
+        "instrument": {
+          "title": "Instrument",
+          "type": "string"
+        },
+        "exchange": {
+          "const": "NSE",
+          "title": "Exchange",
+          "type": "string"
+        },
+        "instrument_type": {
+          "enum": [
+            "EQUITY",
+            "STOCK_FUTURE",
+            "INDEX_FUTURE"
+          ],
+          "title": "Instrument Type",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "BUY",
+            "SELL"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "trading_style": {
+          "enum": [
+            "INTRADAY",
+            "BTST",
+            "STBT",
+            "SWING"
+          ],
+          "title": "Trading Style",
+          "type": "string"
+        },
+        "eligibility": {
+          "enum": [
+            "ACTIONABLE",
+            "CONDITIONAL",
+            "RESEARCH_ONLY",
+            "REJECTED"
+          ],
+          "title": "Eligibility",
+          "type": "string"
+        },
+        "execution_eligible": {
+          "title": "Execution Eligible",
+          "type": "boolean"
+        },
+        "execution_blockers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Execution Blockers",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "ACTIVE",
+            "EXPIRED",
+            "INVALIDATED"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "strategy": {
+          "title": "Strategy",
+          "type": "string"
+        },
+        "timeframe": {
+          "title": "Timeframe",
+          "type": "string"
+        },
+        "entry": {
+          "$ref": "#/$defs/Entry"
+        },
+        "stop_loss": {
+          "$ref": "#/$defs/StopLoss"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "title": "Targets",
+          "type": "array"
+        },
+        "risk": {
+          "$ref": "#/$defs/Risk"
+        },
+        "holding_period": {
+          "title": "Holding Period",
+          "type": "string"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "validation": {
+          "$ref": "#/$defs/Validation"
+        },
+        "confirmation_required": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Confirmation Required",
+          "type": "array"
+        },
+        "invalidation_conditions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Invalidation Conditions",
+          "type": "array"
+        },
+        "expiry": {
+          "title": "Expiry",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/DataInfo"
+        },
+        "evidence": {
+          "additionalProperties": true,
+          "title": "Evidence",
+          "type": "object"
+        },
+        "reasoning": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasoning",
+          "type": "array"
+        },
+        "claude_review": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Claude Review"
+        }
+      },
+      "required": [
+        "signal_id",
+        "instrument",
+        "exchange",
+        "instrument_type",
+        "direction",
+        "trading_style",
+        "eligibility",
+        "execution_eligible",
+        "execution_blockers",
+        "status",
+        "strategy",
+        "timeframe",
+        "entry",
+        "stop_loss",
+        "targets",
+        "risk",
+        "holding_period",
+        "confidence",
+        "validation",
+        "confirmation_required",
+        "invalidation_conditions",
+        "expiry",
+        "data",
+        "evidence",
+        "reasoning",
+        "claude_review"
+      ],
+      "title": "Signal",
+      "type": "object"
+    },
+    "StopLoss": {
+      "additionalProperties": false,
+      "properties": {
+        "price": {
+          "title": "Price",
+          "type": "number"
+        },
+        "basis": {
+          "title": "Basis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "price",
+        "basis"
+      ],
+      "title": "StopLoss",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "title": "Level",
+          "type": "integer"
+        },
+        "price": {
+          "title": "Price",
+          "type": "number"
+        }
+      },
+      "required": [
+        "level",
+        "price"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "Validation": {
+      "additionalProperties": false,
+      "properties": {
+        "strategy_validated": {
+          "title": "Strategy Validated",
+          "type": "boolean"
+        },
+        "historical_sample_size": {
+          "title": "Historical Sample Size",
+          "type": "integer"
+        },
+        "walk_forward_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INSUFFICIENT"
+          ],
+          "title": "Walk Forward Status",
+          "type": "string"
+        },
+        "out_of_sample_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INSUFFICIENT"
+          ],
+          "title": "Out Of Sample Status",
+          "type": "string"
+        },
+        "multiple_testing_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INSUFFICIENT"
+          ],
+          "title": "Multiple Testing Status",
+          "type": "string"
+        },
+        "expected_net_r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expected Net R"
+        },
+        "expected_net_r_ci": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expected Net R Ci"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy_validated",
+        "historical_sample_size",
+        "walk_forward_status",
+        "out_of_sample_status",
+        "multiple_testing_status",
+        "expected_net_r",
+        "expected_net_r_ci",
+        "source"
+      ],
+      "title": "Validation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "agent": {
+      "const": "technical_agent",
+      "title": "Agent",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "market_status": {
+      "enum": [
+        "OPEN",
+        "CLOSED"
+      ],
+      "title": "Market Status",
+      "type": "string"
+    },
+    "mode": {
+      "const": "paper_signal_only",
+      "title": "Mode",
+      "type": "string"
+    },
+    "request": {
+      "additionalProperties": true,
+      "title": "Request",
+      "type": "object"
+    },
+    "overall_decision": {
+      "enum": [
+        "SIGNALS_AVAILABLE",
+        "NO_TRADE"
+      ],
+      "title": "Overall Decision",
+      "type": "string"
+    },
+    "data_quality": {
+      "$ref": "#/$defs/DataQuality"
+    },
+    "market_context": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Market Context"
+    },
+    "signals": {
+      "items": {
+        "$ref": "#/$defs/Signal"
+      },
+      "title": "Signals",
+      "type": "array"
+    },
+    "rejected_candidates": {
+      "items": {
+        "$ref": "#/$defs/Rejected"
+      },
+      "title": "Rejected Candidates",
+      "type": "array"
+    },
+    "no_trade_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "No Trade Reason"
+    },
+    "disclaimer": {
+      "title": "Disclaimer",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "agent",
+    "generated_at",
+    "market_status",
+    "mode",
+    "request",
+    "overall_decision",
+    "data_quality",
+    "market_context",
+    "signals",
+    "rejected_candidates",
+    "no_trade_reason",
+    "disclaimer"
+  ],
+  "title": "SignalReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "technical_agent/signal_report_v1.0.json"
+}

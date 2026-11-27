@@ -1,0 +1,214 @@
+# Technical agent settings. Every threshold the analysis uses lives here.
+
+timezone: Asia/Kolkata
+session: {open: "09:15", close: "15:30"}
+stale_after_minutes: 30          # intraday data older than this during market hours is flagged stale
+
+benchmark: "^NSEI"
+vix: "^INDIAVIX"
+
+# Index aliases. Lot sizes per NSE fo_mktlots.csv (DEC-26); generate-signals reads that file directly.
+instruments:
+  NIFTY:     {yf: "^NSEI",                 nse: NIFTY,     kind: index, lot: 65}
+  BANKNIFTY: {yf: "^NSEBANK",              nse: BANKNIFTY, kind: index, lot: 30}
+  FINNIFTY:  {yf: "NIFTY_FIN_SERVICE.NS",  nse: FINNIFTY,  kind: index, lot: 60}
+
+# NSE industry (symbols/nifty50.csv) -> sector index used for sector strength.
+sector_index:
+  Financial Services: "NIFTY_FIN_SERVICE.NS"
+  Information Technology: "^CNXIT"
+  Automobile and Auto Components: "^CNXAUTO"
+  Healthcare: "^CNXPHARMA"
+  Fast Moving Consumer Goods: "^CNXFMCG"
+  Metals & Mining: "^CNXMETAL"
+  Oil Gas & Consumable Fuels: "^CNXENERGY"
+  Power: "^CNXENERGY"
+  Capital Goods: "^CNXINFRA"
+  Construction: "^CNXINFRA"
+  Construction Materials: "^CNXINFRA"
+  Telecommunication: "^CNXINFRA"
+  Consumer Durables: "^CNXCONSUM"
+  Consumer Services: "^CNXCONSUM"
+  Services: "^CNXSERVICE"
+  Industry: "^CNXINFRA"
+sector_strength_indices: ["^NSEBANK", "^CNXIT", "^CNXAUTO", "^CNXPHARMA", "^CNXFMCG", "^CNXMETAL", "^CNXENERGY", "^CNXREALTY", "^CNXINFRA"]
+
+structure:
+  swing_k: {1mo: 2, 1wk: 2, 1d: 3, 4h: 3, 1h: 3, 15m: 3, 5m: 3}
+  level_merge_atr: 0.5           # swing prices within this many ATRs form one S/R level
+  equal_level_atr: 0.15          # highs/lows within this many ATRs are "equal" (liquidity pool)
+  sweep_lookback_bars: 10
+
+volume_profile:
+  bins: 60
+  value_area: 0.70
+  composite_sessions: 20
+
+regime:
+  adx_trend: 25
+  adx_chop: 20
+  compression_bw_pct: 20         # Bollinger bandwidth percentile (1y) below this = compression
+  expansion_atr_pct: 80
+  event_days: 5                  # earnings within N days => event-driven
+
+scoring:
+  weights: {market_structure: 15, mtf_alignment: 15, volume_profile: 10, vwap: 10, liquidity: 10,
+            order_flow: 10, derivatives: 10, quant: 10, risk_reward: 10}
+  bands: {strong: 85, good: 70, weak: 55}
+
+risk:
+  equity_inr: null               # set here or pass --equity; without it no position is sized and no trade is called
+  risk_pct: 0.5                  # default risk per trade (% equity)
+  max_risk_pct: 1.0
+  daily_loss_limit_pct: 1.5
+  max_correlated_positions: 2
+  min_rr_t2: 1.5
+
+# Per-side costs. Rates change with budgets/exchange circulars: verify.
+costs:
+  slippage_pct: 0.05
+  equity_delivery: {brokerage_inr: 0,  stt_buy_pct: 0.1,  stt_sell_pct: 0.1,  exch_pct: 0.00297, stamp_buy_pct: 0.015}
+  equity_intraday: {brokerage_inr: 20, stt_buy_pct: 0.0,  stt_sell_pct: 0.025, exch_pct: 0.00297, stamp_buy_pct: 0.003}
+  futures:         {brokerage_inr: 20, stt_buy_pct: 0.0,  stt_sell_pct: 0.02,  exch_pct: 0.00173, stamp_buy_pct: 0.002}
+  options:         {brokerage_inr: 20, stt_sell_pct: 0.1,  exch_pct: 0.03503, stamp_buy_pct: 0.003}   # on premium; verify current rates
+  sebi_per_crore_inr: 10
+  gst_pct: 18
+
+backtest:
+  years: 5
+  atr_stop: 1.5
+  target_r: 2.0
+  max_hold_bars: 20
+  pullback_atr: 1.0
+
+derivatives:
+  enabled: true
+  timeout_s: 20
+  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+  snapshot_db: data/derivatives.db   # ATM IV per day, so IV percentile becomes available over time
+
+news_db: "../News agent/data/trader.db"   # read-only; recent headlines shown as context
+
+llm:
+  openai_model: gpt-5.5
+  max_output_tokens: 4000
+
+# ---------------- Phase 2: probability, ML, Claude, journal ----------------
+mode: paper                      # paper only. There is no live-execution code path.
+
+history:
+  pool: nifty50                  # self | nifty50  (analogs/ML pooled across these instruments)
+  years: 10
+  cache_dir: data/cache/daily
+  cache_max_age_hours: 12
+
+similarity:
+  k: 80                          # nearest analogs kept
+  min_spacing_bars: 5            # analogs of the same instrument closer than this are one episode
+  max_hold_bars: 20              # outcome window; analogs must have fully resolved before today
+  weights: {trend: 2.0, structure: 1.5, rsi: 1.0, macd: 1.0, adx: 1.0, atr_pct: 1.0, rel_vol: 0.5,
+            vp_pos: 1.0, vwap_dev: 1.0, rs: 1.0, regime: 1.5, hv: 0.5, dist_sup: 1.0, dist_res: 1.0}
+
+probability:
+  min_samples: 30                # below this, probabilities are not reported
+  ci: 0.95
+  walk_forward_folds: 4
+  wf_test_points: 150            # sampled test dates per fold
+  embargo_bars: 20
+  min_wf_skill: 0.02             # analog method must beat the base-rate Brier by 2% out-of-sample to count as validated
+
+ml:
+  horizon_bars: 10
+  train_frac: 0.6
+  val_frac: 0.2
+  min_rows: 400
+  min_improvement_brier: 0.002   # a model must beat the base rate on VALIDATION by this to be used
+  cache_dir: data/cache/models
+
+claude:
+  model: claude-opus-5-5
+  effort: high
+  max_tokens: 16000
+  cache_dir: data/cache/claude
+  skip_below_score: 0            # don't call Claude if best Python score is below this (0 = always when --claude)
+
+journal:
+  db: data/journal.db
+  entry_window_bars: 5           # a recommendation not filled within this many daily bars expires
+
+# ---------------- Phase 4: strategy discovery ----------------
+scanner:
+  min_traded_value_inr: 200000000     # 20-day median traded value >= Rs 20 crore
+  top: 10
+
+# ---------------- Phase 5: signal generation ----------------
+signals:
+  capital_inr: null          # MUST be set explicitly (or --capital). Without it no quantity is computed and nothing is ACTIONABLE.
+  intraday_universe_cap: 60  # most liquid names fetched at 15m for intraday/BTST
+  top_n: 15                  # signals returned (rest listed in rejected_candidates as "ranked below")
+  deep_evidence: 6           # top signals that get full multi-timeframe / VWAP / profile / options evidence
+
+# ---------------- P10: options (buy-only, CE for bullish, PE for bearish) ----------------
+options:
+  snapshot_db: data/options.db
+  max_chain_age_minutes: 15      # during market hours an older chain is a data FAIL
+  strikes_each_side: 10
+  min_dte: {swing: 7, btst: 3, intraday: 0}
+  delta_band: [0.40, 0.60]
+  max_spread_pct: 5.0            # of mid
+  min_oi: 1000
+  min_volume: 500
+  max_iv_rank: 80
+  iv_rank_min_days: 20
+  exit_days_before_expiry: 2     # swing time stop
+  paper_stop_max_loss_pct: 10    # user max 2026-11-27; nifty-options stop-loss: exit if the BID falls this far below entry (or earlier, at the NIFTY-stop estimate)
+  risk_free_rate: 0.065
+  min_snapshot_days_for_options: 120   # ~6 months of daily snapshots before any option backtest is attempted
+  snapshot_symbols: [NIFTY, BANKNIFTY, FINNIFTY]
+
+# ---------------- in-regime-daily: market posture (gate) ----------------
+# PRE-REGISTERED 2026-11-26, before any posture-vs-trade result was looked at. Do not tune these to the
+# backtest; change them only with a new dated note and re-run the test on data after that date.
+regime_gate:
+  db: data/regime.db
+  weights: {trend: 25, breadth: 30, volatility: 20, distribution: 25}   # positioning is reported, not scored (sign unknown)
+  allow_min: 60                  # composite >= allow_min -> ALLOW
+  cash_below: 35                 # composite <  cash_below -> CASH; in between -> RESTRICT
+  posture: {ALLOW: {exposure_ceiling_pct: 100, risk_mult: 1.0},
+            RESTRICT: {exposure_ceiling_pct: 50, risk_mult: 0.5},
+            CASH: {exposure_ceiling_pct: 0, risk_mult: 0.0}}
+  vix_pct_window: 252
+  vix_spike_5d: 0.30             # VIX up >= 30% in 5 sessions caps posture at RESTRICT
+  dd_drop_pct: 0.2               # distribution day: Nifty close down >= 0.2% on higher volume
+  dd_window: 25                  # sessions a distribution day stays live
+  dd_invalidate_pct: 5.0         # ...or until Nifty closes 5% above that day's close
+  dd_score: {2: 100, 4: 66, 5: 33}   # count <=2 -> 100, <=4 -> 66, 5 -> 33, >=6 -> 0
+  dd_cap: 6                      # >= this many live distribution days caps posture at RESTRICT
+  oi_request_pause_s: 0.25       # NSE archive politeness during backfill
+
+# ---------------- ingest: free-data pipeline (cli.py ingest ...) ----------------
+# Research data only. Sources: NSE archives (nselib + direct bhavcopy), yfinance, aeron7 GitHub 1-min (MIT).
+ingest:
+  out_dir: data/ingest
+  start: "2008-01-01"
+  risk_free_rate: 0.065          # IV inversion (user spec)
+  dividend_yield: 0.012          # IV inversion (user spec)
+  gap_threshold: 0.01            # >1% overnight gap day
+  recon_tolerance_pct: 0.5       # intraday last close vs official close; larger = Spot_recon_flag
+  fo_symbols: [NIFTY]
+  bhavcopy_workers: 4
+  timeframes: [5m, 15m, 1h, 4h]
+  aeron7_dir: data/raw/aeron7
+  aeron7_options: true           # also fetch its NSE_OPT_1MIN_* NIFTY option CSVs (partial strike sets, 2019-2021)
+  futures_aeron7: NIFTY_F1
+  series:
+    NIFTY:      {nse: "NIFTY 50",                 yf: "^NSEI",                aeron7: NIFTY}
+    NIFTY_BANK: {nse: "NIFTY BANK",               yf: "^NSEBANK",             aeron7: BANKNIFTY}
+    NIFTY_IT:   {nse: "NIFTY IT",                 yf: "^CNXIT",               aeron7: CNX-IT}
+    NIFTY_FIN:  {nse: "NIFTY FINANCIAL SERVICES", yf: "NIFTY_FIN_SERVICE.NS", aeron7: null}
+    VIX:        {nse: "INDIA VIX",                yf: "^INDIAVIX",            aeron7: INDIAVIX}
+  # Extra free 1-min spot CSVs (Zenodo, Kaggle, ...): [{glob: "~/Downloads/nifty_1min/*.csv", series: NIFTY, label: auto}]
+  intraday_csvs: []
+  # Expired-options CSVs (Kaggle 2024, Shoonya, ...). full_chain: true only if the files hold EVERY strike (used for intraday PCR).
+  # [{glob: "~/Downloads/kaggle_nifty_opt_2024/*.csv", source: kaggle2024, underlying: NIFTY, label: auto, full_chain: false}]
+  option_csvs: []
