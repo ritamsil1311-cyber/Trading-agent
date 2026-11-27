@@ -1,5 +1,10 @@
 .venv/
 .env
-data/
+data/*
+# training market data is committed
+!data/ingest/
+!data/cache/
+data/cache/*
+!data/cache/daily/
 __pycache__/
 .pytest_cache/
