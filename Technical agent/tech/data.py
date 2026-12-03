@@ -41,6 +41,7 @@ class MarketData:
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     fetched_at: datetime | None = None
     notes: list[str] = field(default_factory=list)
+    futures_5m: pd.DataFrame | None = None     # index only: front-month futures 5m bars (volume in contracts, oi)
 
     def last_ts(self, tf: str) -> datetime | None:
         df = self.bars.get(tf)
@@ -81,6 +82,20 @@ def _norm(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def fetch(ticker: str, tf: str) -> pd.DataFrame:
+    """Intraday (1h/15m/5m) from Upstox when a valid token is configured, else yfinance. Daily and longer
+    bars always come from yfinance (long, split-adjusted history). df.attrs["source"] says which was used."""
+    if tf in ("1h", "15m", "5m"):
+        from tech import upstox
+        if upstox.use("intraday_bars"):
+            try:
+                up = upstox.candles(ticker, tf)
+            except Exception as e:  # never let the optional source break analysis
+                log.warning("Upstox %s %s failed: %s", ticker, tf, e)
+                up = None
+            if up is not None and not up.empty:
+                df = _norm(up)
+                df.attrs["source"] = "upstox"
+                return df
     import yfinance as yf
     interval, period = FETCH[tf]
     try:
@@ -88,7 +103,9 @@ def fetch(ticker: str, tf: str) -> pd.DataFrame:
     except Exception as e:  # network / Yahoo errors: report, don't crash
         log.warning("yfinance %s %s failed: %s", ticker, tf, e)
         return _norm(None)
-    return _norm(df)
+    df = _norm(df)
+    df.attrs["source"] = "yfinance"
+    return df
 
 
 def to_4h(h1: pd.DataFrame, session_open: str = "09:15") -> pd.DataFrame:
@@ -114,7 +131,14 @@ def load(inst: Instrument, cfg: dict) -> MarketData:
         if md.bars[tf].empty:
             md.notes.append(f"{tf}: no data returned by yfinance for {inst.yf}")
     md.bars["4h"] = to_4h(md.bars["1h"], cfg["session"]["open"])
+    futures_volume(md, cfg)
     return md
+
+
+def futures_volume(md: MarketData, cfg: dict) -> None:
+    """Index volume from its futures (tech/futvol.py). Replay swaps this for a no-op."""
+    from tech import futvol
+    futvol.apply(md, cfg, ROOT)
 
 
 def market_status(now: datetime, cfg: dict) -> str:

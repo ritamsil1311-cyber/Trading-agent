@@ -124,3 +124,17 @@ def clv_pressure(df: pd.DataFrame, n: int = 20) -> float | None:
     if d["volume"].sum() <= 0:
         return None
     return float((clv.fillna(0) * d["volume"]).sum() / d["volume"].sum())
+
+
+def order_flow_proxy(fut5: pd.DataFrame | None) -> dict | None:
+    """Close-location x volume on futures 5m bars: last session, its last 30 min (6 bars), last 3 sessions. -1..1 each.
+    A bar-shape PROXY for buying/selling pressure; real order flow (aggressor side, depth) is not available."""
+    if fut5 is None or fut5.empty or fut5["volume"].sum() <= 0:
+        return None
+    days = sorted(set(fut5.index.date))
+    s = fut5[fut5.index.date == days[-1]]
+    s3 = fut5[pd.Index(fut5.index.date).isin(days[-3:])]
+    if len(s) < 6:
+        return None
+    return {"session": days[-1], "contract": fut5.attrs.get("contract"), "session_clv": clv_pressure(s, len(s)),
+            "last30m_clv": clv_pressure(s, 6), "three_session_clv": clv_pressure(s3, len(s3))}

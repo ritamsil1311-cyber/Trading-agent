@@ -53,7 +53,13 @@ def _parse_dt(s: str) -> date | None:
 
 
 def option_chain(nse: NSE, symbol: str, is_index: bool) -> tuple[list[dict], float | None, str | None, str | None]:
-    """Returns (rows, underlying, nearest_expiry, timestamp). Tries the legacy and v3 endpoints."""
+    """Returns (rows, underlying, nearest_expiry, timestamp). Upstox first when a valid token is configured
+    (rows converted to NSE format, OI in contracts), then NSE's legacy and v3 endpoints."""
+    from tech import upstox
+    if upstox.use("option_chain"):
+        got = upstox.nse_rows(symbol)
+        if got:
+            return got[:4]
     path = "/api/option-chain-indices" if is_index else "/api/option-chain-equities"
     j = nse.get(path, {"symbol": symbol})
     if j and j.get("records", {}).get("data"):

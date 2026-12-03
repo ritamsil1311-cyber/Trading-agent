@@ -273,6 +273,7 @@ def patched(store: Store, half: float, ctx_cache: dict | None = None):
         return ctx
 
     setp(D, "fetch", store.fetch)
+    setp(D, "futures_volume", lambda md, cfg: None)          # live Upstox futures volume must never enter a replay
     setp(D, "datetime", Clock)
     setp(D, "resolve", resolve)
     setp(NO, "datetime", Clock)

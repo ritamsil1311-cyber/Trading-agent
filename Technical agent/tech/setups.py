@@ -284,7 +284,20 @@ def score(side: str, setup: Setup, ctx: dict, weights: dict, parts: list[str] | 
     put("liquidity", s, why or ["no liquidity evidence for this side"] if have
         else ["unavailable: no 1h/15m/4h structure"], have)
 
-    put("order_flow", 0, ["unavailable: no bid/ask, delta, CVD, footprint or depth data in this data source"], False)
+    # order flow: PROXY only (close-location x volume on front-month futures 5m bars). Fixed rule set 2026-12-03,
+    # before any outcome was looked at: agree with the side and |value| >= 0.10 -> session 4, last 30 min 3, 3 sessions 3.
+    of = ctx.get("order_flow")
+    if of:
+        s, why = 0.0, []
+        for k, pts, lab in (("session_clv", 4, "last session"), ("last30m_clv", 3, "last 30 min"),
+                            ("three_session_clv", 3, "last 3 sessions")):
+            x = of.get(k)
+            if x is not None and sg * x >= 0.10:
+                s += pts; why.append(f"{lab} futures pressure {x:+.2f} ({'buying' if x > 0 else 'selling'})")
+        put("order_flow", s, (why or ["futures pressure does not favour this side"])
+            + ["proxy: close-location x volume on futures bars, not bid/ask order flow"])
+    else:
+        put("order_flow", 0, ["unavailable: no futures/volume bars for the close-location x volume proxy"], False)
 
     # derivatives
     d = ctx.get("deriv") or {}

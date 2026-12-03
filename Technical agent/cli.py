@@ -18,6 +18,7 @@
   .venv/bin/python cli.py regime [--json]            # in-regime-daily: ALLOW / RESTRICT / CASH posture for new long risk
   .venv/bin/python cli.py regime --backfill-oi       # fetch NSE participant-wise OI history (once; then daily top-up)
   .venv/bin/python cli.py regime --test              # does the pre-registered posture improve MR-extension / families?
+  .venv/bin/python cli.py upstox                     # Upstox read-only data: token, expiry, live NIFTY quote + chain
 Exit codes for generate-signals: 0 ok (incl. NO_TRADE), 1 unexpected error, 2 data quality FAIL, 3 output failed schema.
 
 Output is printed only; nothing is written to reports/.
@@ -285,6 +286,30 @@ def cmd_symmetry(a, cfg) -> int:
     return 0
 
 
+def cmd_upstox(a, cfg) -> int:
+    """Read-only check: token, expiry, and one live quote + option chain. Never prints the token."""
+    from tech import upstox as U
+    ok, why = U.status()
+    c = U.claims() if U.token() else {}
+    exp = U.expires_at()
+    print(f"Upstox: {'READY' if ok else 'NOT USED'} ({why})")
+    if c:
+        print(f"  token: {'extended (read-only, ~1 year)' if c.get('isExtended') else 'daily'}; expires {exp:%Y-%m-%d %H:%M} IST" if exp else "  token: no expiry claim")
+    print(f"  option_chain: {U.use('option_chain')} · intraday_bars: {U.use('intraday_bars')}  (config.yaml upstox:)")
+    if not ok:
+        print("  fallback in use: NSE public option chain + yfinance bars")
+        return 0
+    px = U.ltp([U.INDEX_KEYS["NIFTY"], U.INDEX_KEYS["INDIAVIX"]])
+    print("  LTP:", ", ".join(f"{k.split('|')[1]} {v:,.2f}" for k, v in px.items()) or "none returned")
+    got = U.nse_rows("NIFTY")
+    if got:
+        rows, spot, e, ts, exps = got
+        print(f"  NIFTY chain: expiry {e}, {len(rows)} strikes, spot {spot}, server time {ts} IST, next expiries {exps[1:4]}")
+    else:
+        print("  NIFTY chain: none returned (NSE fallback would be used)")
+    return 0
+
+
 def cmd_ingest(a, cfg) -> int:
     """Research data only; prints a summary and the paths written."""
     import json
@@ -387,12 +412,14 @@ def main(argv=None) -> int:
     ig.add_argument("--end", help="YYYY-MM-DD (default: today)")
     ig.add_argument("--csv", action="store_true", help="also write bars as CSV")
     ig.add_argument("--workers", type=int, default=4)
+    sub.add_parser("upstox", help="check the Upstox read-only market-data connection (token, expiry, live quote)")
     a = p.parse_args(argv)
     cfg = load_cfg()
     return {"analyze": cmd_analyze, "backtest": cmd_backtest, "recommend": cmd_recommend,
             "journal": cmd_journal, "phase4": cmd_phase4, "scan": cmd_scan, "generate-signals": cmd_generate,
             "signal-schema": cmd_schema, "symmetry": cmd_symmetry, "nifty-options": cmd_nifty_options, "regime": cmd_regime,
-            "chain": cmd_chain, "chain-snapshot": cmd_snapshot, "ingest": cmd_ingest}[a.cmd](a, cfg)
+            "chain": cmd_chain, "chain-snapshot": cmd_snapshot, "ingest": cmd_ingest,
+            "upstox": cmd_upstox}[a.cmd](a, cfg)
 
 
 if __name__ == "__main__":

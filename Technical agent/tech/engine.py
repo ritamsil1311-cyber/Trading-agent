@@ -108,8 +108,14 @@ def run(symbol: str, cfg: dict, root: Path, equity: float | None, with_derivs: b
     dst = structs["1d"]
     lows = [s for s in dst.swings if s.kind == "low"]
     highs = [s for s in dst.swings if s.kind == "high"]
-    avwap = {"from_low": vol.anchored_vwap(daily, lows[-1].pos) if lows and md.has_volume("1d") else None,
-             "from_high": vol.anchored_vwap(daily, highs[-1].pos) if highs and md.has_volume("1d") else None,
+    vfrom = daily.attrs.get("volume_from")          # futures-based daily volume only covers recent days
+
+    def _av(pos: int):
+        if not md.has_volume("1d") or (vfrom and daily.index[pos].date() < vfrom):
+            return None
+        return vol.anchored_vwap(daily, pos)
+    avwap = {"from_low": _av(lows[-1].pos) if lows else None,
+             "from_high": _av(highs[-1].pos) if highs else None,
              "low_anchor": daily.index[lows[-1].pos].date() if lows else None,
              "high_anchor": daily.index[highs[-1].pos].date() if highs else None}
     accepted = None
@@ -143,6 +149,8 @@ def run(symbol: str, cfg: dict, root: Path, equity: float | None, with_derivs: b
     ctx = {"inst": inst, "md": md, "fresh": fresh, "price": price, "price_ts": price_ts, "structs": structs, "ma": ma,
            "quant": q, "market": mkt, "profiles": profiles, "vwap": vwap, "avwap": avwap, "accepted_outside": accepted,
            "vol_beh": vol.volume_behaviour(daily), "clv": vol.clv_pressure(md.bars["15m"]) if has_vol else None,
+           "order_flow": vol.order_flow_proxy(md.futures_5m if md.futures_5m is not None
+                                               else md.bars["5m"] if inst.kind == "stock" and md.has_volume("5m") else None),
            "divergence": divs, "deriv": deriv, "event": event, "calendar": cal_txt, "regime": reg, "backtest": bt,
            "news": _news((root / cfg["news_db"]).resolve(), inst.name, md.fetched_at), "equity": equity}
 

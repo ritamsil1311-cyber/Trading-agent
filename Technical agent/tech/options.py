@@ -59,7 +59,13 @@ def expiries(nse: NSE, symbol: str) -> list[str]:
 
 
 def fetch_chain(nse: NSE, symbol: str, is_index: bool, expiry: str | None = None) -> dict | None:
-    """Returns {symbol, expiry, spot, timestamp, strikes: {K: {CE, PE}}} for ONE expiry."""
+    """Returns {symbol, expiry, spot, timestamp, strikes: {K: {CE, PE}}, source} for ONE expiry.
+    Upstox first (live bid/ask) when a valid token is configured; otherwise NSE's public chain."""
+    from tech import upstox
+    if upstox.use("option_chain"):
+        ch = upstox.chain(symbol, expiry)
+        if ch:
+            return ch
     exps = expiries(nse, symbol)
     exp = expiry or (exps[0] if exps else None)
     j = None
@@ -86,7 +92,7 @@ def fetch_chain(nse: NSE, symbol: str, is_index: bool, expiry: str | None = None
     except ValueError:
         ts_dt = None
     return {"symbol": symbol, "expiry": exp, "expiries": exps, "spot": _num(rec.get("underlyingValue")),
-            "timestamp": ts_dt.isoformat() if ts_dt else None, "strikes": dict(sorted(strikes.items()))}
+            "timestamp": ts_dt.isoformat() if ts_dt else None, "strikes": dict(sorted(strikes.items())), "source": "nse"}
 
 
 def from_rows(symbol: str, rows: list[dict], spot, expiry: str | None, ts: str | None, exps: list[str] | None = None) -> dict | None:
@@ -258,6 +264,7 @@ def table(chain: dict, n: int, cfg: dict, now: datetime) -> dict:
                                             "illiquid": illiquid(l, cfg), "delta": g["delta"] if g else None}
         rows.append(row)
     return {"symbol": chain["symbol"], "expiry": chain["expiry"], "spot": chain["spot"], "timestamp": chain["timestamp"],
+            "source": chain.get("source", "nse"),
             "atm": atm, "max_pain": max_pain(chain), **w, "rows": rows,
             "pcr_oi": round(sum((l["PE"] or {}).get("oi", 0) for l in chain["strikes"].values()) /
                             max(1, sum((l["CE"] or {}).get("oi", 0) for l in chain["strikes"].values())), 3)}
@@ -265,7 +272,7 @@ def table(chain: dict, n: int, cfg: dict, now: datetime) -> dict:
 
 def render_table(t: dict) -> str:
     f = lambda x, d=2: "n/a" if x is None else f"{x:,.{d}f}"
-    L = [f"{t['symbol']} options · expiry {t['expiry']} · spot {f(t['spot'])} · NSE chain {t['timestamp']}",
+    L = [f"{t['symbol']} options · expiry {t['expiry']} · spot {f(t['spot'])} · {t.get('source', 'nse').upper()} chain {t['timestamp']}",
          f"ATM {t['atm']:g} · max pain {t['max_pain']:g} · call wall {t['call_wall']:g} (OI {f(t['call_wall_oi'], 0)}) · "
          f"put wall {t['put_wall']:g} (OI {f(t['put_wall_oi'], 0)}) · PCR(OI) {t['pcr_oi']}",
          "| CE bid | CE ask | CE LTP | CE OI | CE ΔOI | CE IV | CE spr% | CE Δ | **Strike** | PE Δ | PE spr% | PE IV | PE ΔOI | PE OI | PE LTP | PE bid | PE ask | Flags |",

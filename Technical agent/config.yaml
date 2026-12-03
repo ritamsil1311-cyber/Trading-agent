@@ -167,6 +167,20 @@ signals:
   deep_evidence: 6           # top signals that get full multi-timeframe / VWAP / profile / options evidence
 
 # ---------------- P10: options (buy-only, CE for bullish, PE for bearish) ----------------
+# Upstox: READ-ONLY market data (no orders, no account calls; those need a static IP). Token: UPSTOX_ACCESS_TOKEN
+# in Technical agent/.env or Trader/.env. Any failure, missing or expired token -> NSE chain / yfinance as before.
+upstox:
+  enabled: true
+  option_chain: true             # live bid/ask chain; OI/volume converted to contracts to match NSE
+  intraday_bars: true            # 1h/15m/5m; daily/weekly/monthly stay on yfinance (split-adjusted)
+  futures_volume:                # index volume (NIFTY = 0 everywhere) from its futures: enables volume_profile, vwap,
+    enabled: true                #   order_flow proxy -> live max 100 instead of 70. Replay never uses it. tech/futvol.py
+    daily_days: 250              # daily volume coverage (calendar days); lot-size changes make older contract counts incomparable
+    fetch_days: 60               # download missing bhavcopies for at most this many recent intraday days
+    fo_cache: data/ingest/fo_cache
+  max_requests_per_min: 400      # Upstox limit is 500/min
+  timeout_s: 20
+
 options:
   snapshot_db: data/options.db
   max_chain_age_minutes: 15      # during market hours an older chain is a data FAIL
