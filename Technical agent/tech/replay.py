@@ -352,7 +352,7 @@ def simulate(store: Store, cfg: dict, recs: dict, half: float, days: list[date])
                     "data_errors": "; ".join(out.get("data_errors") or []),
                     **{f"{sd}_{n}": v for sd, ps in (out.get("parts") or {}).items() for n, v in ps.items()}})
         for o in out.get("orders") or []:
-            held = any(x["real"] and x["option_type"] == o["option_type"] and x["st"]["status"] in ("PENDING", "OPEN") for x in live)
+            held = any(x["real"] and x["o"]["option_type"] == o["option_type"] and x["st"]["status"] in ("PENDING", "OPEN") for x in live)
             verdict = "SKIP" if held else o["verdict"]
             real = verdict == "PLACE"
             r = {"time_stop": o["time_stop"], "limit_price": o["limit_price"], "prem_stop_est": o["prem_stop_est"],

@@ -83,3 +83,22 @@ def tune_thresholds(root: Path, cfg: dict) -> dict:
             "best_summary": {"min": float(best.min()), "median": float(np.median(best)), "max": float(best.max())},
             "days_with_unavailable_parts": sum(bool(r["unavailable"]) for r in ok),
             "days_with_missing_tfs": sum(bool(r["missing_tfs"]) for r in ok), "rows": rows}
+
+
+REPLAY_PERIOD = (date(2019, 2, 11), date(2023, 2, 28))
+REPLAY_CASES = {"base_1pct_spread": 0.005, "wide_4.8pct_spread": 0.024}
+
+
+def run_scaled_replay(root: Path, cfg: dict, out_dir: Path) -> dict:
+    """Step 4: the existing replay, unchanged exits/contracts, with scoring.mode = scaled, at 1% and 4.8% spread."""
+    from tech import replay as R
+    guard(REPLAY_PERIOD[1])
+    c = copy.deepcopy(cfg)
+    c["scoring"]["mode"] = "scaled"
+    setups.thresholds(c)                                       # fails if the pre-registered bands are missing
+    saved = R.CASES
+    R.CASES = REPLAY_CASES
+    try:
+        return R.run_all(root, c, *REPLAY_PERIOD, out_dir)
+    finally:
+        R.CASES = saved
