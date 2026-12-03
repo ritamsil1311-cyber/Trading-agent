@@ -103,3 +103,64 @@ Exit codes: 0 ok (including NO_TRADE), 1 unexpected error (an error JSON, never 
 - Equity-only output stays schema v1.0; option output is v1.1 (adds `option` and the OPTION type).
 - To build snapshot history, run daily after the close (not installed automatically):
   `45 15 * * 1-5 cd "/Users/supriti/Desktop/Trader/Technical agent" && .venv/bin/python cli.py chain-snapshot >> data/snapshot.log 2>&1`
+
+## Index-options risk gate (spec v7, not implemented)
+
+Decision rules for NIFTY / BANKNIFTY single-leg option buys from the 08:45 IST premarket run. This is a written
+spec only: no code implements it yet, and it is meant to run as Python, with an LLM at most explaining the result.
+**Current output: SKIP every day**, because Gate D fails (the Tier 1 score did not predict NIFTY, and no option
+strategy has passed an out-of-sample test after costs).
+
+**Missing data.** If any input needed for a gate, strike, sizing or exit is missing → SKIP (DATA MISSING). Required:
+open-position status, event calendar through the exit date, engine raw output, validation status (with asset and
+entry/exit horizon), Bull/Bear scores, previous spot close, EMA20/50/200, ADX, ATR14, capital (₹), lot size, expiry
+calendar, and option chain strike/delta/ask. If a penalty input is missing (Brent, USD/INR, FII+DII flow, 20-session
+MACD histogram) → apply the penalty. Missing data never helps a trade. Nothing is guessed or backfilled.
+
+**Hard gates (in order; any TRUE → SKIP, no strikes or sizing):**
+
+| Gate | SKIP when |
+|---|---|
+| A No stacking | an index option position is already open (limit 1) |
+| B Event risk | RBI MPC, Union Budget, US FOMC/NFP between today and the time-exit date |
+| C Engine | upstream engine raw decision is NO TRADE |
+| D Validation | the pre-registered out-of-sample 95% CI for this exact strategy crosses zero, shows negative drift, or ignores option friction (theta, spread, costs) |
+| E Trend | CALL needs Spot > EMA50 > EMA200, EMA20 > EMA50, ADX ≥ 25. PUT needs Spot < EMA50 < EMA200, EMA20 < EMA50, ADX ≥ 25. Anything else fails |
+
+**Score (base 6.0, must equal 6.0).** |Bull − Bear| ≥ 25 → 6.0, otherwise 0.0. Penalties of −1.5 each:
+- CALL: Brent > $95 or USD/INR > 92.50.
+- PUT: FII+DII net flow > ₹0 and GIFT Nifty > +0.75%.
+- Stall: ADX ≥ 35 and |ΔMACD_hist over 3 sessions| ≤ 0.15 × (20-session hist max − min).
+
+So execution requires a gap ≥ 25 and no penalties. Narrow gaps are SKIP: range trading is not validated.
+
+**Not allowed:** buying a call and a put together (straddle/strangle); credit spreads, iron condors and calendars
+(not validated).
+
+**Contract and size (08:45, a conditional plan only):**
+- Holding period: N trading days, equal to the validated test horizon (enter at Day 1 open, exit at Day N close).
+- Expiry: the nearest one at least 2 trading days after the time-exit date.
+- Strike: argmin over K of | |delta_K| − 0.50 |.
+- Lots: floor(2% of capital / (ask × lot size)). If that is < 1 → SKIP. Never round up to 1 lot.
+
+**09:15 recheck before sending the order (otherwise ABORT):**
+- CALL: abort if open ≤ previous close − 1.5×ATR14. PUT: abort if open ≥ previous close + 1.5×ATR14.
+- Abort if the live ask is more than 10% above the 08:45 ask.
+- Recalculate lots at the live ask; abort if < 1.
+
+**Exits:**
+- Entry is a limit order at the live ask.
+- Stop: underlying crosses previous close ∓ 1.5×ATR14. This needs a broker GTT or an intraday monitor.
+- Time exit: 100% at 15:20 on Day N.
+- No profit targets, so live trades match the fixed-horizon test.
+
+**Open decisions before implementing:**
+1. Stop: use the index 1.5×ATR level or a flat −20% option stop, not "either". The backtest behind Gate D must use the same stop.
+2. Unfilled entry: e.g. cancel and SKIP if not filled by 09:20; consider entering at 09:20 instead of 09:15:00.
+3. Broker: check whether SL-M orders are allowed on index options, or only SL-Limit, and what happens if a stop doesn't fill.
+4. Scope: NIFTY only, or BANKNIFTY too (monthly expiries only, so higher premiums).
+5. Event window: say whether the start and end days are included.
+
+**How to pass Gate D:** the 2023-03-01+ holdout has already been used by the Tier 1 test, so it can't validate this
+spec. Use a forward paper run of exactly these rules, or data not yet touched. The Upstox module is read-only, so
+there is no order code.
