@@ -238,3 +238,53 @@ def test_holdout_guard():
     tier1.guard(date(2023, 2, 28))
     with pytest.raises(ValueError, match="holdout"):
         tier1.guard(date(2023, 3, 1))
+
+
+# ------------------------------------------------------------------ step 5: validity helpers
+import numpy as np  # noqa: E402
+
+
+def test_forward_returns_from_last_known_close_and_cut_at_end():
+    idx = pd.to_datetime(["2023-02-20", "2023-02-21", "2023-02-22", "2023-02-23", "2023-02-24", "2023-02-27",
+                          "2023-02-28", "2023-03-01"])
+    close = pd.Series([100, 101, 102, 103, 104, 105, 106, 999.0], index=idx)
+    r = tier1.forward_returns(close, [date(2023, 2, 22), date(2023, 2, 27)], (1, 3), end=date(2023, 2, 28))
+    assert r.loc[date(2023, 2, 22), "r1"] == pytest.approx(102 / 101 - 1)     # close D-1 -> close D
+    assert r.loc[date(2023, 2, 22), "r3"] == pytest.approx(104 / 101 - 1)     # close D-1 -> close D+2
+    assert r.loc[date(2023, 2, 27), "r1"] == pytest.approx(105 / 104 - 1)
+    assert np.isnan(r.loc[date(2023, 2, 27), "r3"])                           # would need 1 Mar (holdout): NaN
+    with pytest.raises(ValueError, match="holdout"):
+        tier1.forward_returns(close, [date(2023, 2, 22)], (1,), end=date(2023, 3, 1))
+
+
+def test_quintiles_equal_and_ordered():
+    q = tier1.quintiles([5, 1, 4, 2, 3, 10, 9, 8, 7, 6, np.nan])
+    assert q.value_counts().to_dict() == {1.0: 2, 2.0: 2, 3.0: 2, 4.0: 2, 5.0: 2} and np.isnan(q.iloc[-1])
+    assert q.iloc[1] == 1 and q.iloc[5] == 5
+
+
+def test_mbb_index_blocks_contiguous_and_length():
+    ix = tier1.mbb_index(103, 10, np.random.default_rng(1))
+    assert len(ix) == 103 and ix.min() >= 0 and ix.max() <= 102
+    assert all(np.all(np.diff(ix[k:k + 10]) == 1) for k in range(0, 100, 10))
+
+
+def test_top_minus_bottom_finds_signal_and_not_noise():
+    rng = np.random.default_rng(0)
+    q = np.tile([1, 2, 3, 4, 5], 200)
+    noise = rng.normal(0, 0.01, len(q))
+    sig = tier1.top_minus_bottom(noise + (q == 5) * 0.004 - (q == 1) * 0.004, q, n_boot=500)
+    assert sig["estimate"] == pytest.approx(0.008, abs=0.003) and sig["ci95"][0] > 0 and sig["p_one_sided"] < 0.05
+    null = tier1.top_minus_bottom(noise, q, n_boot=500)
+    lo, hi = null["ci95"]
+    assert lo < null["estimate"] < hi
+    se = 0.01 * np.sqrt(2 / 200)                              # iid noise: width ~ 2 x 1.96 x SE
+    assert 0.6 * 3.92 * se < hi - lo < 1.5 * 3.92 * se
+
+
+def test_bucket_table_counts_means_hits():
+    q = np.array([1, 1, 2, 2, 5, 5] * 10)
+    v = np.array([-0.01, -0.02, 0.0, 0.01, 0.02, 0.03] * 10)
+    t = tier1.bucket_table(v, q, block=3, n_boot=200).set_index("bucket")
+    assert list(t.index) == [1, 2, 5] and t.loc[1, "n"] == 20
+    assert t.loc[1, "mean_pct"] == pytest.approx(-1.5) and t.loc[5, "hit_rate_pct"] == 100 and t.loc[2, "hit_rate_pct"] == 50

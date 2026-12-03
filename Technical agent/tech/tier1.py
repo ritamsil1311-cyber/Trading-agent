@@ -102,3 +102,91 @@ def run_scaled_replay(root: Path, cfg: dict, out_dir: Path) -> dict:
         return R.run_all(root, c, *REPLAY_PERIOD, out_dir)
     finally:
         R.CASES = saved
+
+
+# ================================================================== step 5: score validity (no options, no stops)
+# PRE-REGISTERED 2026-12-03, committed before any forward return was computed:
+#   sample     evaluation window 2021-01-01..2023-02-28 (NOT clean: earlier stop/target sweeps used it)
+#   signal     margin = bull - bear (scaled scores as of 08:45 on day D)
+#   buckets    quintiles of margin within the evaluation window (by rank; Q5 = most bullish)
+#   outcome    3-day NIFTY close-to-close return from the last close known at 08:45 (D-1) to the close of D+2
+#   statistic  mean(Q5) - mean(Q1)
+#   inference  moving-block bootstrap of the day sequence, 10-day blocks, 2000 resamples, seed 20261203;
+#              95% percentile interval; one-sided p = share of resamples <= 0
+# Everything else (1d/5d, best-side score, tuning period, by year, shadow-trade P&L) is EXPLORATORY.
+EVAL_PERIOD = (date(2021, 1, 1), date(2023, 2, 28))
+PRIMARY = {"signal": "margin", "horizon": 3, "block": 10, "n_boot": 2000, "seed": 20261203}
+HORIZONS = (1, 3, 5)
+
+
+def forward_returns(close, days, horizons=HORIZONS, end: date = REPLAY_PERIOD[1]):
+    """r_h(D) = close[D+h-1] / close[D-1] - 1, in trading days of `close` (NIFTY daily). Days whose window ends after
+    `end` get NaN (the series is cut at `end` first, so nothing from the holdout is ever read)."""
+    import pandas as pd
+    guard(end)
+    c = close[close.index <= pd.Timestamp(end)].astype(float)
+    idx = c.index
+    out = {}
+    for d in days:
+        i = idx.searchsorted(pd.Timestamp(d))                 # position of D (or the next session if D is missing)
+        row = {}
+        for h in horizons:
+            j0, j1 = i - 1, i + h - 1
+            ok = j0 >= 0 and j1 < len(idx) and i < len(idx) and idx[i] == pd.Timestamp(d)
+            row[f"r{h}"] = float(c.iloc[j1] / c.iloc[j0] - 1) if ok else np.nan
+        out[d] = row
+    return pd.DataFrame.from_dict(out, orient="index")
+
+
+def quintiles(x):
+    """1..5 by rank (ties broken by order), equal-sized up to rounding. NaN stays NaN."""
+    import pandas as pd
+    s = pd.Series(x, dtype=float)
+    q = pd.Series(np.nan, index=s.index)
+    ok = s.notna()
+    q[ok] = pd.qcut(s[ok].rank(method="first"), 5, labels=False) + 1
+    return q
+
+
+def mbb_index(n: int, block: int, rng) -> np.ndarray:
+    """Moving-block bootstrap: random contiguous blocks of `block` days, concatenated and cut to n."""
+    starts = rng.integers(0, n - block + 1, size=int(np.ceil(n / block)))
+    return (starts[:, None] + np.arange(block)[None, :]).ravel()[:n]
+
+
+def mbb_stat(values, groups, stat, block=10, n_boot=2000, seed=20261203):
+    """Point estimate and bootstrap draws of stat(values, groups) over a time-ordered sequence."""
+    v, g = np.asarray(values, float), np.asarray(groups)
+    rng = np.random.default_rng(seed)
+    draws = np.array([stat(v[ix], g[ix]) for ix in (mbb_index(len(v), block, rng) for _ in range(n_boot))])
+    return stat(v, g), draws
+
+
+def _diff(a, b):
+    def f(v, g):
+        x, y = v[g == a], v[g == b]
+        return x.mean() - y.mean() if len(x) and len(y) else np.nan
+    return f
+
+
+def top_minus_bottom(values, q, block=10, n_boot=2000, seed=20261203) -> dict:
+    est, draws = mbb_stat(values, q, _diff(5, 1), block, n_boot, seed)
+    d = draws[np.isfinite(draws)]
+    return {"estimate": float(est), "ci95": (float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5))),
+            "p_one_sided": float((d <= 0).mean()), "n_boot": len(d), "block": block}
+
+
+def bucket_table(values, q, block=10, n_boot=2000, seed=20261203):
+    """Per bucket: n, mean, hit rate (share > 0), block-bootstrap 95% interval of the mean."""
+    import pandas as pd
+    v, g = np.asarray(values, float), np.asarray(q)
+    ok = np.isfinite(v) & pd.notna(g)
+    v, g = v[ok], g[ok]
+    rows = []
+    for b in sorted(set(g)):
+        _, draws = mbb_stat(v, g, lambda vv, gg, b=b: vv[gg == b].mean() if (gg == b).any() else np.nan, block, n_boot, seed)
+        d = draws[np.isfinite(draws)]
+        x = v[g == b]
+        rows.append({"bucket": int(b), "n": len(x), "mean_pct": x.mean() * 100, "hit_rate_pct": (x > 0).mean() * 100,
+                     "ci_lo_pct": np.percentile(d, 2.5) * 100, "ci_hi_pct": np.percentile(d, 97.5) * 100})
+    return pd.DataFrame(rows)
