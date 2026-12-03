@@ -346,6 +346,7 @@ def simulate(store: Store, cfg: dict, recs: dict, half: float, days: list[date])
         log.append({"date": d, "recommendation": out.get("recommendation"), "confidence": out.get("confidence"),
                     "tech_confidence": out.get("tech_confidence"), "verdict": out.get("verdict"), "error": out.get("error"),
                     "engine_decision": out.get("engine_decision"), "bull": out.get("bull_score"), "bear": out.get("bear_score"),
+                    "bull_raw": out.get("bull_raw"), "bear_raw": out.get("bear_raw"), "scoring_mode": out.get("scoring_mode"),
                     "orders": len(out.get("orders") or []), "rejected": "; ".join(f"{x['option_type']}: {x['reason']}" for x in out.get("rejected") or []),
                     "unavailable_parts": ",".join(out.get("unavailable_parts") or []), "missing_tfs": ",".join(out.get("missing_tfs") or []),
                     "data_errors": "; ".join(out.get("data_errors") or []),

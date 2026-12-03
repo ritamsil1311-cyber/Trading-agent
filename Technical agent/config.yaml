@@ -62,6 +62,16 @@ scoring:
   # is 0 and NIFTYBEES intraday only exists on Yahoo from 2023-12 (1h) / last 60 days (15m, 5m), so 2019-2023 cannot be
   # replayed), order_flow (no free source). Achievable max = 70.
   scaled_parts: [market_structure, mtf_alignment, liquidity, derivatives, quant, risk_reward]
+  # Scaled mode: score = raw / achievable_max x 100. Lean margin and "both sides similar" gap = 10 x 100/achievable_max.
+  # Confidence base = 6 x best score / good. Bands PRE-REGISTERED 2026-12-03, before any outcome was looked at:
+  # weak/good/strong (old 55/70/85, and "other side >= weak") = 60th/80th/95th percentile (numpy linear) of the
+  # best-side scaled score, max(bull, bear), as of 08:45 on every trading day of the tuning period. Computed ONCE by
+  # tier1.tune_thresholds; never recomputed from evaluation data (2021-01-01..2023-02-28, not clean: earlier stop/target
+  # sweeps used it). 2023-03-01 onward is the reserved holdout and is never used.
+  scaled:
+    tuning_period: ["2019-02-11", "2020-12-31"]
+    percentiles: {weak: 60, good: 80, strong: 95}
+    bands: {weak: 57.3, good: 62.6, strong: 69.9}   # computed 2026-12-03 by tier1.tune_thresholds: 468 tuning days, 0 errors
 
 risk:
   equity_inr: null               # set here or pass --equity; without it no position is sized and no trade is called

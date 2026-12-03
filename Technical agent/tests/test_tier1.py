@@ -116,6 +116,7 @@ def test_raw_mode_is_the_old_path(setup):  # noqa: F811
 
 def test_scaled_mode_fixed_parts_constant_max(setup):  # noqa: F811
     root, cfg = setup
+    cfg["scoring"]["scaled"]["bands"] = {"weak": 40, "good": 50, "strong": 60}
     cfg["scoring"]["mode"] = "raw"
     raw = engine.run("RELIANCE", cfg, root, 500000, with_derivs=False, with_backtest=False)
     cfg["scoring"]["mode"] = "scaled"
@@ -126,12 +127,14 @@ def test_scaled_mode_fixed_parts_constant_max(setup):  # noqa: F811
         assert "derivatives" in n["unavailable"]              # in the fixed set, no data today: flagged, max unchanged
         assert not DROPPED & set(n["unavailable"])            # dropped parts are not "unavailable", they're gone
         gone = sum(r["components"][p]["pts"] for p in DROPPED)
-        assert n["total"] == pytest.approx(r["total"] - gone, abs=0.11)
+        assert n["raw_total"] == pytest.approx(r["total"] - gone, abs=0.11)
+        assert n["total"] == pytest.approx(n["raw_total"] / 70 * 100, abs=0.06)
 
 
 def test_scaled_mode_rejects_unknown_part(setup):  # noqa: F811
     root, cfg = setup
     cfg["scoring"]["mode"] = "scaled"
+    cfg["scoring"]["scaled"]["bands"] = {"weak": 40, "good": 50, "strong": 60}
     cfg["scoring"]["scaled_parts"] = ["quant", "volume"]
     with pytest.raises(ValueError, match="unknown score parts"):
         engine.run("RELIANCE", cfg, root, 500000, with_derivs=False, with_backtest=False)
@@ -142,3 +145,96 @@ def test_bad_mode_rejected(setup):  # noqa: F811
     cfg["scoring"]["mode"] = "rescaled"
     with pytest.raises(ValueError, match="scoring.mode"):
         engine.run("RELIANCE", cfg, root, 500000, with_derivs=False, with_backtest=False)
+
+
+# ------------------------------------------------------------------ step 3: rescale + thresholds
+from types import SimpleNamespace  # noqa: E402
+
+import yaml  # noqa: E402
+
+from tech import nifty_options as NO, setups, tier1  # noqa: E402
+from tests.test_integration import ROOT  # noqa: E402
+
+
+def _cfg(mode="scaled", bands=None):
+    cfg = yaml.safe_load((ROOT / "config.yaml").read_text())
+    cfg["scoring"]["mode"] = mode
+    if bands is not None:
+        cfg["scoring"]["scaled"]["bands"] = bands
+    return cfg
+
+
+def test_thresholds_raw_is_old_path():
+    th = setups.thresholds(_cfg("raw"))
+    assert (th["weak"], th["good"], th["strong"], th["gap"]) == (55, 70, 85, 10.0)
+    assert setups.scale_factor(_cfg("raw")) == 1.0
+
+
+def test_thresholds_scaled_gap_and_unset_bands():
+    th = setups.thresholds(_cfg(bands={"weak": 41.2, "good": 50.0, "strong": 61.3}))
+    assert th["gap"] == pytest.approx(10 * 100 / 70) and th["good"] == 50.0
+    assert setups.scale_factor(_cfg()) == pytest.approx(100 / 70)
+    with pytest.raises(ValueError, match="bands are not set"):
+        setups.thresholds(_cfg(bands={"weak": None, "good": None, "strong": None}))
+
+
+def _side(side, total, rr2=3.0):
+    return {"setup": SimpleNamespace(side=side, rr=(2.0, rr2, 4.0), style="pullback"), "score": {"total": total},
+            "sizing": {"ok": True}, "confirmed": True, "confirm_status": "ok"}
+
+
+def _ctx(regime=1):
+    return {"fresh": {"stale": False, "market": "closed"}, "regime": (regime, [])}
+
+
+def test_decide_uses_scaled_bands_and_gap():
+    cfg = _cfg(bands={"weak": 40, "good": 50, "strong": 60})
+    d, why = setups.decide(_ctx(), _side("bull", 39), _side("bear", 10), cfg)
+    assert d == "NO TRADE" and "score below 40" in why[-1]
+    # other side >= weak and gap 12 < 14.29 (scaled gap) -> conflicting; raw gap 10 would not have caught it
+    d, _ = setups.decide(_ctx(), _side("bull", 55), _side("bear", 43), cfg)
+    assert d == "WAIT FOR CONFIRMATION"
+    d, _ = setups.decide(_ctx(), _side("bull", 55), _side("bear", 30), cfg)
+    assert d == "BUY"
+    d, _ = setups.decide(_ctx(), _side("bull", 61), _side("bear", 30), cfg)
+    assert d == "STRONG BUY"
+
+
+def test_lean_margin_scaled():
+    m = NO.MARGIN * setups.scale_factor(_cfg())
+    assert NO.lean(60, 46.0, m)[0] == "BOTH"                 # gap 14 < 14.29
+    assert NO.lean(60, 45.0, m)[0] == "CALL" and NO.lean(45, 60, m)[0] == "PUT"
+    assert NO.lean(60, 50)[0] == "CALL"                       # raw default margin unchanged
+
+
+def _cctx(bull, bear, decision="NO TRADE", rsi=55):
+    return {"sides": {"bull": {"score": {"total": bull}}, "bear": {"score": {"total": bear}}},
+            "decision": (decision, []), "quant": {"rsi": rsi}, "divergence": {}, "regime": (1, [])}
+
+
+def test_confidence_scaled_base():
+    cfg = _cfg(bands={"weak": 40, "good": 50, "strong": 60})
+    c, why = NO.confidence(_cctx(50, 20, "BUY"), "CALL", cfg)    # base 6 at the act threshold, +1 BUY, cap 6
+    assert c == 6 and "6 x 50" in why[0]
+    c, _ = NO.confidence(_cctx(50, 20), "CALL", cfg)             # NO TRADE -1 -> 5
+    assert c == 5
+    c, _ = NO.confidence(_cctx(25, 20), "CALL", cfg)             # 3.0 - 1 = 2
+    assert c == 2
+    c, _ = NO.confidence(_cctx(50, 20), "CALL", _cfg("raw"))     # raw: 50/10 - 1 = 4 (old path)
+    assert c == 4
+
+
+def test_bands_from_scores_percentiles_and_checks():
+    b = tier1.bands_from_scores(range(1, 1001), {"weak": 60, "good": 80, "strong": 95})
+    assert b == {"weak": 600.4, "good": 800.2, "strong": 950.0}
+    assert tier1.bands_from_scores(list(range(200)) + [None, float("nan")], {"weak": 50, "good": 50, "strong": 50})["good"] == 99.5
+    with pytest.raises(ValueError, match="too few"):
+        tier1.bands_from_scores(range(50), {"weak": 60, "good": 80, "strong": 95})
+    with pytest.raises(ValueError, match="not ordered"):
+        tier1.bands_from_scores(range(500), {"weak": 90, "good": 80, "strong": 95})
+
+
+def test_holdout_guard():
+    tier1.guard(date(2023, 2, 28))
+    with pytest.raises(ValueError, match="holdout"):
+        tier1.guard(date(2023, 3, 1))

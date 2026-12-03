@@ -15,7 +15,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tech import data as D, derivatives, engine, options as O
+from tech import data as D, derivatives, engine, options as O, setups
 
 SYMBOL = "NIFTY"
 MARGIN = 10.0
@@ -84,11 +84,17 @@ def combine(tech: int, rec: str, news: dict | None) -> tuple[int, int, str | Non
     return c, adj, band, notes
 
 
-def confidence(ctx: dict, rec: str) -> tuple[int, list[str]]:
-    """Deterministic 1-10 confidence for the recommended side. Pre-registered 2026-11-26; not fitted to outcomes."""
+def confidence(ctx: dict, rec: str, cfg: dict | None = None) -> tuple[int, list[str]]:
+    """Deterministic 1-10 confidence for the recommended side. Pre-registered 2026-11-26; not fitted to outcomes.
+    Raw mode: base = score / 10. Scaled mode (Tier 1): base = 6 x score / good threshold, so a score exactly at the
+    act threshold starts at 6, as 60 did on the old 0-100 design; the adjustments and the 1..6 clamp are unchanged."""
     bull, bear = ctx["sides"]["bull"]["score"]["total"], ctx["sides"]["bear"]["score"]["total"]
     best = max(bull, bear) if rec != "BOTH" else (bull + bear) / 2
-    c, why = best / 10, [f"base {best:.0f}/100 -> {best / 10:.1f}"]
+    th = setups.thresholds(cfg) if cfg else {"mode": "raw"}
+    if th["mode"] == "scaled":
+        c, why = 6 * best / th["good"], [f"base 6 x {best:.0f} / {th['good']:g} (act threshold) -> {6 * best / th['good']:.1f}"]
+    else:
+        c, why = best / 10, [f"base {best:.0f}/100 -> {best / 10:.1f}"]
     dec = ctx["decision"][0]
     if dec == "NO TRADE":
         c -= 1; why.append("-1 engine says NO TRADE")
@@ -111,11 +117,11 @@ def confidence(ctx: dict, rec: str) -> tuple[int, list[str]]:
     return c, why
 
 
-def lean(bull: float, bear: float) -> tuple[str, list[str]]:
+def lean(bull: float, bear: float, margin: float = MARGIN) -> tuple[str, list[str]]:
     m = bull - bear
-    if m >= MARGIN:
+    if m >= margin:
         return "CALL", ["CE"]
-    if m <= -MARGIN:
+    if m <= -margin:
         return "PUT", ["PE"]
     return "BOTH", ["CE", "PE"]
 
@@ -153,15 +159,18 @@ def recommend(cfg: dict, root: Path, style: str = "swing", lots: int = 1, capita
         return {"error": ctx["fatal"]}
     bull, bear = ctx["sides"]["bull"], ctx["sides"]["bear"]
     bs, rs = bull["score"]["total"], bear["score"]["total"]
-    rec, legs = lean(bs, rs)
-    tech_conf, conf_why = confidence(ctx, rec)
+    margin = MARGIN * setups.scale_factor(cfg)                 # 10 raw points, on the active scale
+    rec, legs = lean(bs, rs, margin)
+    tech_conf, conf_why = confidence(ctx, rec, cfg)
     conf, news_adj, band, news_notes = combine(tech_conf, rec, news)
     verdict = "PLACE" if conf >= PLACE_MIN else "SKIP"
     now = datetime.now(D.IST)
     nse = _nse(cfg)
     base = O.fetch_chain(nse, SYMBOL, True)
     out = {"as_of": now.isoformat(timespec="seconds"), "spot": ctx["price"], "regime": ctx["regime"],
-           "bull_score": bs, "bear_score": rs, "engine_decision": ctx["decision"][0], "engine_why": ctx["decision"][1],
+           "bull_score": bs, "bear_score": rs, "scoring_mode": setups.thresholds(cfg)["mode"], "lean_margin": round(margin, 2),
+           "bull_raw": bull["score"].get("raw_total", bs), "bear_raw": bear["score"].get("raw_total", rs),
+           "engine_decision": ctx["decision"][0], "engine_why": ctx["decision"][1],
            "recommendation": rec, "confidence": conf, "confidence_why": conf_why, "verdict": verdict,
            "tech_confidence": tech_conf, "news_adj": news_adj, "news_band": band, "news_notes": news_notes,
            "news": ({k: news.get(k) for k in ("score", "sentiment", "confidence", "nifty_bias", "summary", "drivers",
@@ -410,7 +419,8 @@ def render(r: dict) -> str:
          f"engine decision: {r['engine_decision']}", "",
          f"## Recommendation: **{r['recommendation']}**"
          + {"CALL": " (buy CE)", "PUT": " (buy PE)", "BOTH": " (buy CE + PE: no clear side)"}[r["recommendation"]],
-         f"Rule: bull − bear = {r['bull_score'] - r['bear_score']:+.0f} (≥+{MARGIN:g} CALL, ≤−{MARGIN:g} PUT, else BOTH).", "",
+         f"Rule: bull − bear = {r['bull_score'] - r['bear_score']:+.0f} (≥+{r.get('lean_margin', MARGIN):g} CALL, "
+         f"≤−{r.get('lean_margin', MARGIN):g} PUT, else BOTH; scoring {r.get('scoring_mode', 'raw')}).", "",
          f"## Confidence: **{r['confidence']}/10** → **{r['verdict']}**"
          + (" (paper order placed)" if r["verdict"] == "PLACE" else f" (below {PLACE_MIN}; order shown, recorded as SKIPPED)"),
          f"- Technical {r['tech_confidence']}/10: " + "; ".join(r["confidence_why"]),

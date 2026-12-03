@@ -180,7 +180,7 @@ def render(ctx: dict, cfg: dict) -> str:
     for side, label in (("bull", "A. Bullish scenario"), ("bear", "B. Bearish scenario")):
         sd = ctx["sides"][side]
         s, scd = sd["setup"], sd["score"]
-        add(f"\n### {label} — {scd['total']:.0f}/100 ({setups.band(scd['total'], cfg['scoring']['bands'])})")
+        add(f"\n### {label} — {scd['total']:.0f}/100 ({setups.band(scd['total'], setups.thresholds(cfg))})")
         add("| Parameter | Recommendation |")
         add("|---|---|")
         add(f"| Instrument | {i.name} — {sd['segment']} |")

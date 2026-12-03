@@ -348,8 +348,34 @@ def score(side: str, setup: Setup, ctx: dict, weights: dict, parts: list[str] | 
            "dropped": [n for n, c in comp.items() if not c["scored"]],
            "missing_tfs": comp["mtf_alignment"]["missing_tfs"]}
     if parts is not None:
-        out["achievable_max"] = sum(weights[n] for n in parts)          # constant for the whole run
+        out["achievable_max"] = ach = sum(weights[n] for n in parts)    # constant for the whole run
+        out["raw_total"] = out["total"]
+        out["total"] = round(total / ach * 100, 1)                     # scaled 0-100: what decide/lean/confidence read
     return out
+
+
+RAW_GAP = 10.0          # old "both sides similar" gap and lean margin, in raw points
+
+
+def scale_factor(cfg: dict) -> float:
+    """100 / achievable_max in scaled mode, 1 in raw mode (old path)."""
+    sc = cfg["scoring"]
+    if sc.get("mode", "raw") != "scaled":
+        return 1.0
+    return 100.0 / sum(sc["weights"][p] for p in sc["scaled_parts"])
+
+
+def thresholds(cfg: dict) -> dict:
+    """Every score threshold in one place. Raw: 55/70/85 and gap 10 (old path). Scaled: the pre-registered
+    percentile bands from config (scoring.scaled.bands) and gap 10 x 100/achievable_max."""
+    sc = cfg["scoring"]
+    if sc.get("mode", "raw") != "scaled":
+        return {**sc["bands"], "gap": RAW_GAP, "mode": "raw"}
+    b = (sc.get("scaled") or {}).get("bands")
+    if not b or any(b.get(k) is None for k in ("weak", "good", "strong")):
+        raise ValueError("scoring.mode is scaled but scoring.scaled.bands are not set (run tier1.tune_thresholds)")
+    return {"weak": b["weak"], "good": b["good"], "strong": b["strong"], "gap": RAW_GAP * scale_factor(cfg),
+            "mode": "scaled"}
 
 
 def band(total: float, bands: dict) -> str:
@@ -408,17 +434,17 @@ def size(setup: Setup, equity: float | None, cfg: dict, segment: str, lot: int |
 
 def decide(ctx: dict, bull: dict, bear: dict, cfg: dict) -> tuple[str, list[str]]:
     why: list[str] = []
-    bands = cfg["scoring"]["bands"]
+    bands = thresholds(cfg)
     if ctx["fresh"]["stale"] and ctx["fresh"]["market"].startswith("open"):
         return "NO TRADE", ["intraday data is stale during market hours"]
     best, other = (bull, bear) if bull["score"]["total"] >= bear["score"]["total"] else (bear, bull)
     side, sc = best["setup"].side, best["score"]["total"]
     why.append(f"best side: {side} at {sc:.0f}/100 ({band(sc, bands)}); other side {other['score']['total']:.0f}")
     if sc < bands["weak"]:
-        return "NO TRADE", why + ["score below 55"]
+        return "NO TRADE", why + [f"score below {bands['weak']:g}"]
     if best["setup"].rr[1] < cfg["risk"]["min_rr_t2"]:
         return "NO TRADE", why + [f"R:R to T2 {best['setup'].rr[1]:.1f} < {cfg['risk']['min_rr_t2']}"]
-    if other["score"]["total"] >= bands["weak"] and sc - other["score"]["total"] < 10:
+    if other["score"]["total"] >= bands["weak"] and sc - other["score"]["total"] < bands["gap"]:
         return "WAIT FOR CONFIRMATION", why + ["both sides score similarly: conflicting evidence"]
     reg = ctx["regime"][0]
     if reg == 7:
