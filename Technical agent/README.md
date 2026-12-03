@@ -11,21 +11,30 @@ It follows the role spec in `prompts/role.md`: the A–H report, three scenarios
 .venv/bin/python -m pytest -q
 ```
 
+Status (2026-12-03): research and paper mode only. Nothing places real orders. No strategy, score or option rule
+has passed an out-of-sample test (see Tier 1 and the replay below), so every output is research, not a trade call.
+
 | Module | What it does |
 |---|---|
-| tech/data.py | yfinance 1mo/1wk/1d/1h/15m/5m, session-aligned 4h, IST timestamps, freshness |
+| tech/data.py | yfinance 1mo/1wk/1d (split-adjusted), 1h/15m/5m from Upstox when available (else yfinance), session-aligned 4h, IST timestamps, freshness |
 | tech/structure.py | swings (with confirmation bar), HH/HL, BOS/CHoCH, S/R, equal highs/lows, sweeps, FVGs, order-block candidates, premium/discount |
 | tech/volume.py | volume profile (POC/VAH/VAL/HVN/LVN), session and anchored VWAP, volume behaviour |
-| tech/derivatives.py | NSE option chain (PCR, OI walls, writing, ATM IV, skew), futures OI buildup and basis, IV percentile from stored snapshots |
+| tech/derivatives.py | option chain from Upstox, else NSE (PCR, OI walls, writing, ATM IV, skew), futures OI buildup and basis from the NSE F&O bhavcopy, IV percentile from stored snapshots |
+| tech/upstox.py | Upstox read-only market data: option chain with bid/ask, intraday bars. Falls back to NSE / yfinance on any failure |
+| tech/futvol.py | NIFTY volume from its futures (Upstox 5m bars + bhavcopy daily totals), so the index gets volume profile, VWAP and an order-flow proxy |
 | tech/quant.py | indicators, statistics, regime (1–7), cost model, a daily backtest with no look-ahead |
 | tech/setups.py | scenarios, scoring, sizing, decision |
 | tech/report.py | A–H report |
 
-What it can't do with free data (reported in every run, scored 0, weights not redistributed):
-- **Order flow** (bid/ask, delta, CVD, footprint, depth): needs a broker or exchange feed.
-- **Index volume** on Yahoo is zero, so indices get no volume profile or VWAP. That caps their score at 70.
-- **Futures OI** from NSE is best-effort. Gamma exposure is not computed.
-- **IV percentile** appears after 20 daily runs (stored in data/derivatives.db).
+Data limits (reported in every run; a missing part scores 0 and weights are not redistributed):
+- **Order flow:** there is no real bid/ask delta, CVD, footprint or depth. For NIFTY, `order_flow` is a proxy:
+  close location × volume on front-month futures bars (Upstox). Stocks use their own 5m bars.
+- **Index volume:** Yahoo index volume is zero. With Upstox on, NIFTY volume comes from its futures, so the live
+  score is out of 100. Without Upstox it is capped at 70. The extra 30 points (volume profile, VWAP, order-flow
+  proxy) are **unvalidated**: expired futures intraday bars need Upstox Plus, so they can't be backtested.
+- **Futures OI** comes from the NSE F&O bhavcopy (a read failure raises BhavcopyError). Gamma exposure is not computed.
+- **IV percentile** appears after 20 daily runs (stored in data/derivatives.db). Upstox IV is Upstox's own
+  calculation; history before 2026-12-03 is NSE's, so IV rank mixes the two sources for a while.
 
 The backtest covers only the daily rule, in-sample, on current index members. It is not evidence for the full score.
 
@@ -101,8 +110,91 @@ Exit codes: 0 ok (including NO_TRADE), 1 unexpected error (an error JSON, never 
 - Freshness: during market hours, a chain older than 15 minutes is a data FAIL. With the market closed, the last session's chain is used for planning only.
 - Every option signal is RESEARCH_ONLY: there are no free historical option chains, and no bullish or bearish family is validated.
 - Equity-only output stays schema v1.0; option output is v1.1 (adds `option` and the OPTION type).
+- The chain comes from Upstox when available (bid/ask; OI and volume converted from shares to contracts), else NSE.
 - To build snapshot history, run daily after the close (not installed automatically):
   `45 15 * * 1-5 cd "/Users/supriti/Desktop/Trader/Technical agent" && .venv/bin/python cli.py chain-snapshot >> data/snapshot.log 2>&1`
+
+## Market regime gate (`regime`)
+
+```
+.venv/bin/python cli.py regime [--json]       # ALLOW / RESTRICT / CASH posture for new long risk
+.venv/bin/python cli.py regime --backfill-oi  # NSE participant-wise OI history (once; then daily top-up)
+.venv/bin/python cli.py regime --test         # does the pre-registered posture help MR-extension / the families?
+```
+- Composite of trend (25), breadth (30), volatility (20) and distribution days (25). ≥ 60 → ALLOW, < 35 → CASH,
+  in between → RESTRICT (exposure 100 / 50 / 0%). Thresholds are pre-registered in config.yaml (`regime_gate`).
+- It is a ceiling on new risk, never a buy signal: in generate-signals it can only downgrade.
+- FII/Client/Pro futures positioning and FII/DII cash flows are reported, not scored (sign unknown / no history).
+- Caveat: breadth uses today's Nifty 500 members (survivorship), so past postures lean towards ALLOW.
+
+## Data ingest pipeline (`ingest`)
+
+```
+.venv/bin/python cli.py ingest all            # or daily | fo | intraday | build  [--start --end --csv --workers]
+```
+Writes aligned 5m/15m/1h/4h Parquet to data/ingest/. Sources: NSE index and India VIX (nselib, chunked), the NSE F&O
+bhavcopy (legacy and UDiFF, 2008 onwards, cached in data/ingest/fo_cache), aeron7 1-minute data (2008 to Feb 2023)
+and yfinance 5m/1h. Units: volume in contracts, OI in shares, IV in %.
+Gaps: no intraday spot Mar–Dec 2023, no 5m/15m Mar 2023 to Aug 2026. RBI and Budget dates are unverified seed lists.
+
+## NIFTY premarket options (`nifty-options`, paper only)
+
+```
+.venv/bin/python cli.py nifty-options --capital 500000 [--news-json f.json] [--html page.html]
+.venv/bin/python cli.py nifty-options --status   # mark open paper orders to the live chain, apply stops
+.venv/bin/python cli.py nifty-options --review   # outcomes of every recommendation (real + shadow) by confidence
+./scripts/install_schedule.sh [--remove]         # launchd: premarket 08:45, status every 15 min 09:20–15:20, weekdays
+```
+- NIFTY only. Leans CALL, PUT or BOTH from bull − bear scenario scores, gives a technical confidence of 1–10 and
+  records a paper order in journal.db (`paper_orders`). Below 6 the order is SKIPPED; held legs are not stacked.
+- `scripts/premarket.sh` first runs the News agent (`cli.py market --json`, NIFTY sentiment 1–10, Claude with
+  `CLAUDE_API_KEY`) and folds it in with a pre-registered matrix:
+  CALL: news 1–3 −2, 4–6 0, 7–10 +1. PUT: news 1–3 +1, 4–6 0, 7–10 −2. BOTH: 0.
+  A bonus is dropped when news confidence is low. Combined confidence is clamped to 1–6 (unvalidated cap).
+  The result goes to data/premarket/<date>.html and a notification.
+- Stops: exit when the bid falls 10% below entry (`options.paper_stop_max_loss_pct`), or NIFTY crosses its stop.
+  The stop is re-based on the actual fill. Unfilled orders expire at the time stop.
+- SKIPPED recommendations are tracked as shadow trades under the same rules, so `--review` can compare
+  confidence bands.
+
+## Historical replay of nifty-options (tech/replay.py)
+
+Runs the unchanged production `recommend()` and status step on as-of data from data/ingest (no look-ahead).
+Option bid/ask are an assumed spread around the bhavcopy close. Intraday premiums are modelled with Black-Scholes
+at the previous day's contract IV. There is no news history, so it uses the technical-only path.
+Lot size is the one valid at the time.
+
+Result, 2019-02-11 to 2023-02-28 (1,004 days):
+- Old thresholds: NO TRADE every day (best score 53.5 of a nominal 100), 0 placed orders.
+- Shadow trades (1,032 fills, 1 lot each): −₹67k at a 1% spread (CE −₹163k, PE +₹96k, mostly 2022), and negative
+  on both sides at a 4.8% spread. 65% of exits were the 10% premium stop.
+- **CE: not validated. PE: fragile.** Everything stays RESEARCH_ONLY. Stop/target sweeps run afterwards were
+  overfitting and are not used.
+
+## Tier 1: making the NIFTY score testable (2026-12-03)
+
+`scoring.mode: raw | scaled` in config.yaml (live default: raw). Scaled mode uses a fixed set of 6 parts (max 70)
+on every day, rescales to 100, and uses percentile bands set once on 2019-02-11 to 2020-12-31 and then frozen
+(weak 57.3, good 62.6, strong 69.9). Code: tech/tier1.py; analysis: `scripts/tier1_validity.py`.
+**2023-03-01 onwards is a reserved holdout**: tech/tier1.py refuses to read it.
+
+Pre-registered primary test (top vs bottom quintile of bull − bear margin, 3-day NIFTY return, 10-day block
+bootstrap, 2,000 resamples), evaluation period 2021 to Feb 2023, 534 days:
+**Q5 − Q1 = −0.48%, 95% CI [−1.12%, +0.09%], p 0.956. The score does not predict NIFTY.**
+Exploratory cuts (1d/5d, score buckets, shadow P&L by confidence) show no consistent pattern either.
+Scaled replay at a 1% spread: 87 placed, +₹30k (PF 1.36), almost all of it in the tuning years. At a 4.8% spread:
+−₹49k. All three allowed replays have been used; no more runs on this history.
+
+## Upstox (read-only market data)
+
+```
+.venv/bin/python cli.py upstox                  # token, expiry, one live NIFTY quote + chain (never prints the token)
+```
+- Credentials: `UPSTOX_ACCESS_TOKEN` in the environment, `Technical agent/.env` or `Trader/.env` (git-ignored).
+  An extended token is read-only and lasts about a year; a normal token expires daily around 03:30 IST.
+- Used for the option chain, 1h/15m/5m bars and NIFTY futures volume (config `upstox:`). Daily/weekly/monthly
+  bars stay on yfinance.
+- Market data only: no orders and no account calls (those need a static IP). Replay and tests never call Upstox.
 
 ## Index-options risk gate (spec v7, not implemented)
 
