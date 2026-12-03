@@ -147,10 +147,14 @@ def run(symbol: str, cfg: dict, root: Path, equity: float | None, with_derivs: b
            "news": _news((root / cfg["news_db"]).resolve(), inst.name, md.fetched_at), "equity": equity}
 
     w = cfg["scoring"]["weights"]
+    mode = cfg["scoring"].get("mode", "raw")
+    if mode not in ("raw", "scaled"):
+        raise ValueError(f"scoring.mode must be raw or scaled, not {mode!r}")
+    parts = cfg["scoring"]["scaled_parts"] if mode == "scaled" else None     # raw = old path, all 9 parts
     sides = {}
     for side in ("bull", "bear"):
         s = setups.build(side, ctx)
-        scd = setups.score(side, s, ctx, w)
+        scd = setups.score(side, s, ctx, w, parts)
         seg, seg_txt = setups.segment_for(side, s, inst.kind, has_fno)
         lot = inst.lot if seg == "futures" else None
         sz = setups.size(s, equity, cfg, seg, lot)

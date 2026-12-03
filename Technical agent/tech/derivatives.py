@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
+import pandas as pd
 
 log = logging.getLogger(__name__)
 BASE = "https://www.nseindia.com"
+IST = ZoneInfo("Asia/Kolkata")
+FO_CACHE = "data/ingest/fo_cache"            # same parsed-bhavcopy cache the replay reads
 
 
 class NSE:
@@ -125,6 +129,57 @@ def futures(nse: NSE, symbol: str) -> dict | None:
             "timestamp": j.get("fut_timestamp") or j.get("opt_timestamp")}
 
 
+class BhavcopyError(RuntimeError):
+    """The F&O bhavcopy is missing, unreadable, or its schema changed. Never filled in."""
+
+
+def buildup(chg: float | None, doi: float | None) -> str | None:
+    if chg is None or doi is None:
+        return None
+    return ("long buildup" if chg > 0 and doi > 0 else "short covering" if chg > 0 and doi < 0
+            else "short buildup" if chg < 0 and doi > 0 else "long unwinding" if chg < 0 and doi < 0 else "flat")
+
+
+def _fo_before(day: date, cache: Path, symbol: str, max_back: int = 7) -> tuple[date, pd.DataFrame]:
+    """Latest bhavcopy strictly before `day` (weekdays; holidays have no file). Raises BhavcopyError."""
+    from tech.ingest import nse as N
+    d, tried = day - timedelta(days=1), []
+    for _ in range(max_back):
+        if d.weekday() < 5:
+            _, st = N.fetch_bhavcopy_day(d, cache, (symbol,))
+            if st.startswith("parse_error"):
+                raise BhavcopyError(f"F&O bhavcopy {d}: unreadable or schema changed ({st})")
+            if st.startswith(("ok", "cached")):
+                rows = pd.read_parquet(cache / f"fo_{d:%Y%m%d}.parquet")
+                return d, rows[rows["Symbol"] == symbol]
+            tried.append(str(d))
+        d -= timedelta(days=1)
+    raise BhavcopyError(f"no F&O bhavcopy for {', '.join(tried)} (missing, or NSE changed the URL: {N.UDIFF})")
+
+
+def futures_from_bhavcopy(symbol: str, asof: date, cache: Path) -> dict:
+    """Near-month index futures as NSE shows them before the open on `asof`: the previous trading day's bhavcopy,
+    nearest expiry >= asof, price change vs the trading day before. Same inputs and rule as replay._derivs_from."""
+    p, rows = _fo_before(asof, cache, symbol)
+    fut = rows[(rows["Instrument"] == "FUT") & (rows["Expiry"] >= pd.Timestamp(asof))].sort_values("Expiry")
+    if fut.empty:
+        raise BhavcopyError(f"F&O bhavcopy {p}: no {symbol} futures rows (schema or symbol changed?)")
+    fr = fut.iloc[0]
+    chg, note = None, None
+    try:
+        pp, prev = _fo_before(p, cache, symbol)
+        f0 = prev[(prev["Instrument"] == "FUT") & (prev["Expiry"] == fr["Expiry"])]
+        chg = float(fr["Close"] - f0["Close"].iloc[0]) if len(f0) else None
+    except BhavcopyError as e:                       # price change unknown -> buildup unknown, said so
+        note = f"previous day: {e}"
+    doi = float(fr["Chg_OI"]) if pd.notna(fr["Chg_OI"]) else None
+    und = float(fr["Underlying"]) if pd.notna(fr.get("Underlying")) else None
+    return {"expiry": pd.Timestamp(fr["Expiry"]).strftime("%d-%b-%Y"), "price": float(fr["Close"]), "change": chg,
+            "pchange": (chg / (fr["Close"] - chg) * 100) if chg is not None else None,
+            "oi": float(fr["OI"]), "chg_oi": doi, "buildup": buildup(chg, doi), "underlying": und,
+            "timestamp": f"{p:%d-%b-%Y} 15:30:00", "source": f"NSE F&O bhavcopy {p}", "note": note}
+
+
 def iv_percentile(db_path: Path, symbol: str, iv: float | None) -> tuple[float | None, int]:
     """Store today's ATM IV; return its percentile against stored history and the sample count."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -166,7 +221,16 @@ def analyse(symbol: str, is_index: bool, cfg: dict, root: Path) -> dict:
             out["missing"].append(f"IV percentile: only {n} daily IV snapshots stored (need 20; builds up as you run this)")
     else:
         out["missing"].append("option chain: NSE did not return data (blocked, symbol not in F&O, or endpoint changed)")
-    f = futures(nse, symbol)
+    if is_index:          # the live quote-derivative endpoint returns nothing for indices; use what the replay used
+        f = None
+        try:
+            f = futures_from_bhavcopy(symbol, datetime.now(IST).date(), root / cfg["derivatives"].get("fo_cache", FO_CACHE))
+        except BhavcopyError as e:
+            log.error("futures OI FAILED: %s", e)
+            out.setdefault("errors", []).append(f"futures OI: {e}")
+            out["missing"].append(f"futures OI/basis: FAILED: {e}")
+    else:
+        f = futures(nse, symbol)
     if f:
         out["futures"] = f
         out["available"] = True
@@ -174,7 +238,7 @@ def analyse(symbol: str, is_index: bool, cfg: dict, root: Path) -> dict:
             u = f.get("underlying") or spot
             out["basis"] = f["price"] - u
             out["basis_pct"] = (f["price"] - u) / u * 100
-    else:
+    elif not is_index:
         out["missing"].append("futures OI/basis: NSE quote-derivative returned nothing")
     out["missing"].append("gamma exposure: not computed (dealer positioning unobservable)")
     return out

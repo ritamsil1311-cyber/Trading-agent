@@ -346,7 +346,10 @@ def simulate(store: Store, cfg: dict, recs: dict, half: float, days: list[date])
         log.append({"date": d, "recommendation": out.get("recommendation"), "confidence": out.get("confidence"),
                     "tech_confidence": out.get("tech_confidence"), "verdict": out.get("verdict"), "error": out.get("error"),
                     "engine_decision": out.get("engine_decision"), "bull": out.get("bull_score"), "bear": out.get("bear_score"),
-                    "orders": len(out.get("orders") or []), "rejected": "; ".join(f"{x['option_type']}: {x['reason']}" for x in out.get("rejected") or [])})
+                    "orders": len(out.get("orders") or []), "rejected": "; ".join(f"{x['option_type']}: {x['reason']}" for x in out.get("rejected") or []),
+                    "unavailable_parts": ",".join(out.get("unavailable_parts") or []), "missing_tfs": ",".join(out.get("missing_tfs") or []),
+                    "data_errors": "; ".join(out.get("data_errors") or []),
+                    **{f"{sd}_{n}": v for sd, ps in (out.get("parts") or {}).items() for n, v in ps.items()}})
         for o in out.get("orders") or []:
             held = any(x["real"] and x["option_type"] == o["option_type"] and x["st"]["status"] in ("PENDING", "OPEN") for x in live)
             verdict = "SKIP" if held else o["verdict"]

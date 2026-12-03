@@ -187,7 +187,11 @@ def _tf_vote(tf: str, side: str, ctx: dict) -> float | None:
     return 0.5 if want in votes else 0.25
 
 
-def score(side: str, setup: Setup, ctx: dict, weights: dict) -> dict:
+def score(side: str, setup: Setup, ctx: dict, weights: dict, parts: list[str] | None = None) -> dict:
+    """parts=None: the original 9 parts out of 100 (old path). parts=[...]: a FIXED set of parts for the whole run;
+    the rest are dropped from both total and maximum, so achievable_max is a constant, never per-day."""
+    if parts is not None and (bad := [x for x in parts if x not in weights]):
+        raise ValueError(f"unknown score parts: {bad}")
     sg = SIGN[side]
     want = "up" if side == "bull" else "down"
     price = ctx["price"]
@@ -210,13 +214,17 @@ def score(side: str, setup: Setup, ctx: dict, weights: dict) -> dict:
         if e and e["dir"] == side and e["bars_ago"] <= 30:
             s += w
             why.append(f"{tf} {e['type']} {side} {e['bars_ago']} bars ago @ {e['level']:.2f}")
-    put("market_structure", s, why or ["no structural support for this side"])
+    have = any(ctx["structs"].get(tf) for tf in ("1d", "4h", "1h"))
+    put("market_structure", s, why or ["no structural support for this side"] if have
+        else ["unavailable: no 1d/4h/1h structure"], have)
 
     # multi-timeframe alignment (missing timeframes score 0, not redistributed)
     votes = {tf: _tf_vote(tf, side, ctx) for tf in TF_ORDER}
     got = sum(v for v in votes.values() if v is not None)
     put("mtf_alignment", 15 * got / len(TF_ORDER),
-        [", ".join(f"{tf}:{'-' if v is None else f'{v:.2g}'}" for tf, v in votes.items())])
+        [", ".join(f"{tf}:{'-' if v is None else f'{v:.2g}'}" for tf, v in votes.items())],
+        any(v is not None for v in votes.values()))
+    comp["mtf_alignment"]["missing_tfs"] = [tf for tf, v in votes.items() if v is None]
 
     # volume profile
     p = ctx["profiles"].get("composite")
@@ -272,7 +280,9 @@ def score(side: str, setup: Setup, ctx: dict, weights: dict) -> dict:
         s += 2; why.append("entry overlaps FVG / order-block candidate")
     if any("liquidity" in t[1] for t in setup.targets):
         s += 1; why.append("target at resting liquidity (equal highs/lows)")
-    put("liquidity", s, why or ["no liquidity evidence for this side"])
+    have = bool(why) or any(ctx["structs"].get(tf) for tf in ("1h", "15m", "4h"))
+    put("liquidity", s, why or ["no liquidity evidence for this side"] if have
+        else ["unavailable: no 1h/15m/4h structure"], have)
 
     put("order_flow", 0, ["unavailable: no bid/ask, delta, CVD, footprint or depth data in this data source"], False)
 
@@ -327,10 +337,19 @@ def score(side: str, setup: Setup, ctx: dict, weights: dict) -> dict:
     s = 10 if r2 >= 3 else 8 if r2 >= 2.5 else 6 if r2 >= 2 else 3 if r2 >= 1.5 else 0
     put("risk_reward", s, [f"R:R T1 {setup.rr[0]:.1f}, T2 {r2:.1f}, T3 {setup.rr[2]:.1f}"])
 
-    total = sum(c["pts"] for c in comp.values())
-    avail_max = sum(c["max"] for c in comp.values() if c["available"])
-    return {"components": comp, "total": round(total, 1), "available_max": avail_max,
-            "pct_of_available": round(total / avail_max * 100, 1) if avail_max else 0.0}
+    for name, c in comp.items():
+        c["scored"] = parts is None or name in parts
+    used = {n: c for n, c in comp.items() if c["scored"]}
+    total = sum(c["pts"] for c in used.values())
+    avail_max = sum(c["max"] for c in used.values() if c["available"])
+    out = {"components": comp, "total": round(total, 1), "available_max": avail_max,
+           "pct_of_available": round(total / avail_max * 100, 1) if avail_max else 0.0,
+           "unavailable": [n for n, c in used.items() if not c["available"]],
+           "dropped": [n for n, c in comp.items() if not c["scored"]],
+           "missing_tfs": comp["mtf_alignment"]["missing_tfs"]}
+    if parts is not None:
+        out["achievable_max"] = sum(weights[n] for n in parts)          # constant for the whole run
+    return out
 
 
 def band(total: float, bands: dict) -> str:

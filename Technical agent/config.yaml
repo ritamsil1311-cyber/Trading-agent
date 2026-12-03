@@ -55,6 +55,13 @@ scoring:
   weights: {market_structure: 15, mtf_alignment: 15, volume_profile: 10, vwap: 10, liquidity: 10,
             order_flow: 10, derivatives: 10, quant: 10, risk_reward: 10}
   bands: {strong: 85, good: 70, weak: 55}
+  # raw = old path (all 9 parts, thresholds on a 0-100 total). scaled = Tier 1 (2026-12-03): a FIXED part set for every
+  # day, achievable max = sum of its weights (rescaling + percentile thresholds: step 3).
+  mode: raw
+  # Tier 1 fixed set. Dropped for every day: volume_profile and vwap (need 15m/5m volume; Yahoo NIFTY intraday volume
+  # is 0 and NIFTYBEES intraday only exists on Yahoo from 2023-12 (1h) / last 60 days (15m, 5m), so 2019-2023 cannot be
+  # replayed), order_flow (no free source). Achievable max = 70.
+  scaled_parts: [market_structure, mtf_alignment, liquidity, derivatives, quant, risk_reward]
 
 risk:
   equity_inr: null               # set here or pass --equity; without it no position is sized and no trade is called
@@ -86,6 +93,7 @@ derivatives:
   timeout_s: 20
   user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
   snapshot_db: data/derivatives.db   # ATM IV per day, so IV percentile becomes available over time
+  fo_cache: data/ingest/fo_cache     # index futures OI comes from the previous day's F&O bhavcopy (same as the replay)
 
 news_db: "../News agent/data/trader.db"   # read-only; recent headlines shown as context
 

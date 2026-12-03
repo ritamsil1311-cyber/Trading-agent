@@ -120,6 +120,20 @@ def lean(bull: float, bear: float) -> tuple[str, list[str]]:
     return "BOTH", ["CE", "PE"]
 
 
+def score_log(ctx: dict) -> dict:
+    """Per-day audit of the score: every part (None = unavailable that day), which parts were unavailable or
+    dropped, timeframes missing from the alignment vote, and data errors (e.g. futures bhavcopy FAILED)."""
+    sides = ctx["sides"]
+    parts = {s: {n: (c["pts"] if c["available"] else None) for n, c in sides[s]["score"]["components"].items()
+                 if c.get("scored", True)} for s in ("bull", "bear")}
+    sc = sides["bull"]["score"]
+    return {"parts": parts,
+            "unavailable_parts": sorted(set(sc["unavailable"]) | set(sides["bear"]["score"]["unavailable"])),
+            "dropped_parts": sc["dropped"], "missing_tfs": sc["missing_tfs"],
+            "achievable_max": sc.get("achievable_max", 100),
+            "data_errors": list((ctx.get("deriv") or {}).get("errors") or [])}
+
+
 def _underlying(setup) -> dict:
     """Engine Setup -> the dict shape options.plan() expects."""
     return {"entry": {"minimum": setup.entry_lo, "maximum": setup.entry_hi},
@@ -153,7 +167,9 @@ def recommend(cfg: dict, root: Path, style: str = "swing", lots: int = 1, capita
            "news": ({k: news.get(k) for k in ("score", "sentiment", "confidence", "nifty_bias", "summary", "drivers",
                                                "risk_events", "model", "as_of", "n_headlines", "error")} if news else None),
            "rsi": (ctx.get("quant") or {}).get("rsi"), "bull_support": bull["setup"].support[:3], "bear_support": bear["setup"].support[:3],
-           "orders": [], "rejected": []}
+           "orders": [], "rejected": [], **score_log(ctx)}
+    if out["data_errors"]:
+        out["error"] = "; ".join(out["data_errors"])
     if not base:
         out["error"] = "no NSE option chain"
         return out
